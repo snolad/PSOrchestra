@@ -1,32 +1,44 @@
+using Microsoft.OpenApi.Models;
+using PsJobs.Api.Filters;
+using PsJobs.Api.Services;
+
 var builder = WebApplication.CreateBuilder(args);
-builder.Services.AddHttpClient("worker",
+
+builder.Services.AddControllers(o => o.Filters.Add<ApiKeyFilter>());
+
+builder.Services.AddHttpClient<WorkerClient>(
     c => c.BaseAddress = new Uri(builder.Configuration["WorkerUrl"]!));
+
+builder.Services.AddEndpointsApiExplorer();
+builder.Services.AddSwaggerGen(o =>
+{
+    o.SwaggerDoc("v1", new OpenApiInfo { Title = "PsJobs API", Version = "v1" });
+
+    var xml = Path.Combine(AppContext.BaseDirectory, "PsJobs.Api.xml");
+    if (File.Exists(xml)) o.IncludeXmlComments(xml);
+
+    // Permet de saisir la clé via le bouton "Authorize" de Swagger UI
+    o.AddSecurityDefinition("ApiKey", new OpenApiSecurityScheme
+    {
+        Name = ApiKeyFilter.HeaderName,
+        In = ParameterLocation.Header,
+        Type = SecuritySchemeType.ApiKey,
+        Description = "Clé d'API envoyée dans l'en-tête X-Api-Key",
+    });
+    o.AddSecurityRequirement(new OpenApiSecurityRequirement
+    {
+        [new OpenApiSecurityScheme
+        {
+            Reference = new OpenApiReference { Type = ReferenceType.SecurityScheme, Id = "ApiKey" },
+        }] = Array.Empty<string>(),
+    });
+});
+
 var app = builder.Build();
 
-var apiKey = builder.Configuration["ApiKey"]!;
-var api = app.MapGroup("/").AddEndpointFilter(async (ctx, next) =>
-    ctx.HttpContext.Request.Headers["X-Api-Key"] == apiKey
-        ? await next(ctx) : Results.Unauthorized());
+app.UseSwagger();
+app.UseSwaggerUI();
 
-api.MapPost("/scripts/{name}", (string name, IHttpClientFactory f) =>
-    Relay(f, c => c.PostAsync($"scripts/{Uri.EscapeDataString(name)}", null)));
-
-api.MapGet("/jobs/{id}", (string id, IHttpClientFactory f) =>
-    Relay(f, c => c.GetAsync($"jobs/{Uri.EscapeDataString(id)}")));
+app.MapControllers();
 
 app.Run();
-
-static async Task<IResult> Relay(IHttpClientFactory f,
-    Func<HttpClient, Task<HttpResponseMessage>> call)
-{
-    try
-    {
-        var r = await call(f.CreateClient("worker"));
-        return Results.Content(await r.Content.ReadAsStringAsync(),
-            "application/json", statusCode: (int)r.StatusCode);
-    }
-    catch (HttpRequestException)
-    {
-        return Results.Problem("Worker injoignable", statusCode: 503);
-    }
-}

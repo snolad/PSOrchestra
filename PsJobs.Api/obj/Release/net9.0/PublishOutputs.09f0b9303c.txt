@@ -1,0 +1,12 @@
+C:\Workspace\api_pwsh\PsJobs.Api\bin\Release\net9.0\publish\PsJobs.Api.exe
+C:\Workspace\api_pwsh\PsJobs.Api\bin\Release\net9.0\publish\appsettings.Development.json
+C:\Workspace\api_pwsh\PsJobs.Api\bin\Release\net9.0\publish\appsettings.json
+C:\Workspace\api_pwsh\PsJobs.Api\bin\Release\net9.0\publish\PsJobs.Api.dll
+C:\Workspace\api_pwsh\PsJobs.Api\bin\Release\net9.0\publish\PsJobs.Api.deps.json
+C:\Workspace\api_pwsh\PsJobs.Api\bin\Release\net9.0\publish\PsJobs.Api.runtimeconfig.json
+C:\Workspace\api_pwsh\PsJobs.Api\bin\Release\net9.0\publish\PsJobs.Api.pdb
+C:\Workspace\api_pwsh\PsJobs.Api\bin\Release\net9.0\publish\Microsoft.OpenApi.dll
+C:\Workspace\api_pwsh\PsJobs.Api\bin\Release\net9.0\publish\Swashbuckle.AspNetCore.Swagger.dll
+C:\Workspace\api_pwsh\PsJobs.Api\bin\Release\net9.0\publish\Swashbuckle.AspNetCore.SwaggerGen.dll
+C:\Workspace\api_pwsh\PsJobs.Api\bin\Release\net9.0\publish\Swashbuckle.AspNetCore.SwaggerUI.dll
+C:\Workspace\api_pwsh\PsJobs.Api\bin\Release\net9.0\publish\PsJobs.Api.xml

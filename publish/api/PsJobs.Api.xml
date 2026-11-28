@@ -1,0 +1,28 @@
+<?xml version="1.0"?>
+<doc>
+    <assembly>
+        <name>PsJobs.Api</name>
+    </assembly>
+    <members>
+        <member name="M:PsJobs.Api.Controllers.JobsController.Get(System.String)">
+            <summary>Renvoie l'état d'un job.</summary>
+            <param name="id">Identifiant du job.</param>
+        </member>
+        <member name="M:PsJobs.Api.Controllers.ScriptsController.Start(System.String)">
+            <summary>Lance un script PowerShell sur le Worker.</summary>
+            <param name="name">Nom du script à exécuter.</param>
+        </member>
+        <member name="T:PsJobs.Api.Filters.ApiKeyFilter">
+            <summary>Refuse toute requête dont l'en-tête X-Api-Key ne correspond pas à la configuration.</summary>
+        </member>
+        <member name="M:PsJobs.Api.Filters.ApiKeyFilter.#ctor(Microsoft.Extensions.Configuration.IConfiguration)">
+            <summary>Refuse toute requête dont l'en-tête X-Api-Key ne correspond pas à la configuration.</summary>
+        </member>
+        <member name="T:PsJobs.Api.Services.WorkerClient">
+            <summary>Relaie les appels vers le Worker et renvoie sa réponse telle quelle.</summary>
+        </member>
+        <member name="M:PsJobs.Api.Services.WorkerClient.#ctor(System.Net.Http.HttpClient)">
+            <summary>Relaie les appels vers le Worker et renvoie sa réponse telle quelle.</summary>
+        </member>
+    </members>
+</doc>

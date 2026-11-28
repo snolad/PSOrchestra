@@ -13,7 +13,7 @@ using System.Reflection;
 [assembly: System.Reflection.AssemblyCompanyAttribute("PsJobs.Api")]
 [assembly: System.Reflection.AssemblyConfigurationAttribute("Debug")]
 [assembly: System.Reflection.AssemblyFileVersionAttribute("1.0.0.0")]
-[assembly: System.Reflection.AssemblyInformationalVersionAttribute("1.0.0+ec8ae8cd68903a0a8484e6421216402e030eecc6")]
+[assembly: System.Reflection.AssemblyInformationalVersionAttribute("1.0.0+44a7191acdf630b2ab52d7e48c1940e8f958d3a3")]
 [assembly: System.Reflection.AssemblyProductAttribute("PsJobs.Api")]
 [assembly: System.Reflection.AssemblyTitleAttribute("PsJobs.Api")]
 [assembly: System.Reflection.AssemblyVersionAttribute("1.0.0.0")]
