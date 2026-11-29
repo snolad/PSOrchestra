@@ -22,12 +22,20 @@ public class ClientCertificateFilter : IAsyncAuthorizationFilter
     public ClientCertificateFilter(IConfiguration config, ILogger<ClientCertificateFilter> logger)
     {
         _logger = logger;
-        _thumbprints = (config.GetSection(ConfigSection).Get<string[]>() ?? [])
+        _thumbprints = ReadThumbprints(config);
+    }
+
+    /// <summary>Empreintes autorisées, normalisées.</summary>
+    public static HashSet<string> ReadThumbprints(IConfiguration config) =>
+        (config.GetSection(ConfigSection).Get<string[]>() ?? [])
             .Select(Normalize)
             .Where(t => t.Length > 0)
             .ToHashSet(StringComparer.Ordinal);
 
-        if (_thumbprints.Count == 0)
+    /// <summary>Appelé au démarrage : sans empreinte configurée, l'API refuse de démarrer plutôt que de répondre 500.</summary>
+    public static void ValidateAtStartup(IConfiguration config)
+    {
+        if (ReadThumbprints(config).Count == 0)
             throw new InvalidOperationException($"La configuration '{ConfigSection}' est vide ou manquante.");
     }
 

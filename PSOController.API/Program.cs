@@ -36,8 +36,9 @@ builder.Services.AddSwaggerGen(o =>
 
 var app = builder.Build();
 
-// Valide la section "Workers" dès le démarrage plutôt qu'à la première requête
+// Valide les sections "Workers" et "ClientCertificate" dès le démarrage plutôt qu'à la première requête
 app.Services.GetRequiredService<WorkerRegistry>();
+ClientCertificateFilter.ValidateAtStartup(app.Configuration);
 
 app.UseSwagger();
 app.UseSwaggerUI();
