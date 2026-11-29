@@ -1,4 +1,4 @@
-namespace PsJobs.Api.Models;
+namespace PSOController.API.Models;
 
 /// <summary>Options de lancement d'un script (corps facultatif).</summary>
 public class StartScriptRequest

@@ -1,20 +1,20 @@
 using Microsoft.OpenApi.Models;
-using PsJobs.Api.Filters;
-using PsJobs.Api.Services;
+using PSOController.API.Filters;
+using PSOController.API.Services;
 
 var builder = WebApplication.CreateBuilder(args);
 
 builder.Services.AddControllers(o => o.Filters.Add<ApiKeyFilter>());
 
-builder.Services.AddHttpClient<WorkerClient>(
-    c => c.BaseAddress = new Uri(builder.Configuration["WorkerUrl"]!));
+builder.Services.AddSingleton<WorkerRegistry>();
+builder.Services.AddHttpClient<WorkerClient>();
 
 builder.Services.AddEndpointsApiExplorer();
 builder.Services.AddSwaggerGen(o =>
 {
-    o.SwaggerDoc("v1", new OpenApiInfo { Title = "PsJobs API", Version = "v1" });
+    o.SwaggerDoc("v1", new OpenApiInfo { Title = "PSOrchestra API", Version = "v1" });
 
-    var xml = Path.Combine(AppContext.BaseDirectory, "PsJobs.Api.xml");
+    var xml = Path.Combine(AppContext.BaseDirectory, "PSOController.API.xml");
     if (File.Exists(xml)) o.IncludeXmlComments(xml);
 
     // Permet de saisir la clé via le bouton "Authorize" de Swagger UI
@@ -35,6 +35,9 @@ builder.Services.AddSwaggerGen(o =>
 });
 
 var app = builder.Build();
+
+// Valide la section "Workers" dès le démarrage plutôt qu'à la première requête
+app.Services.GetRequiredService<WorkerRegistry>();
 
 app.UseSwagger();
 app.UseSwaggerUI();

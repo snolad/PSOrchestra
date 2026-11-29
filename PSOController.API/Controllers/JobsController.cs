@@ -1,14 +1,14 @@
 using Microsoft.AspNetCore.Mvc;
-using PsJobs.Api.Services;
+using PSOController.API.Services;
 
-namespace PsJobs.Api.Controllers;
+namespace PSOController.API.Controllers;
 
 [ApiController]
 [Route("jobs")]
 public class JobsController(WorkerClient worker) : ControllerBase
 {
     /// <summary>Renvoie l'état d'un job, son code retour et la sortie du script.</summary>
-    /// <param name="id">Identifiant du job.</param>
+    /// <param name="id">Identifiant du job, préfixé par le Worker (ex. "messaging-42").</param>
     [HttpGet("{id}")]
     [ProducesResponseType(StatusCodes.Status200OK)]
     [ProducesResponseType(StatusCodes.Status401Unauthorized)]

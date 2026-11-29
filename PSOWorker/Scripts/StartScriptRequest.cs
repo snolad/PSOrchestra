@@ -1,4 +1,4 @@
-namespace PsJobs.Worker.Scripts;
+namespace PSOWorker.Scripts;
 
 /// <summary>Corps optionnel de POST /scripts/{name}.</summary>
 /// <param name="Version">"7" ou "5.1" ; par défaut Scripts:DefaultVersion.</param>

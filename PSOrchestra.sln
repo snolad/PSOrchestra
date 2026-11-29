@@ -3,9 +3,9 @@ Microsoft Visual Studio Solution File, Format Version 12.00
 # Visual Studio Version 17
 VisualStudioVersion = 17.0.31903.59
 MinimumVisualStudioVersion = 10.0.40219.1
-Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "PsJobs.Api", "PsJobs.Api\PsJobs.Api.csproj", "{4298D95A-D336-4E89-86E8-EF11D78D308F}"
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "PSOController.API", "PSOController.API\PSOController.API.csproj", "{4298D95A-D336-4E89-86E8-EF11D78D308F}"
 EndProject
-Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "PsJobs.Worker", "PsJobs.Worker\PsJobs.Worker.csproj", "{CF47806F-3127-4E13-A495-EF38046A653C}"
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "PSOWorker", "PSOWorker\PSOWorker.csproj", "{CF47806F-3127-4E13-A495-EF38046A653C}"
 EndProject
 Global
 	GlobalSection(SolutionConfigurationPlatforms) = preSolution

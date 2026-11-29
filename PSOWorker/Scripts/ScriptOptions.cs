@@ -1,4 +1,4 @@
-namespace PsJobs.Worker.Scripts;
+namespace PSOWorker.Scripts;
 
 /// <summary>Section "Scripts" de appsettings.json.</summary>
 public class ScriptOptions

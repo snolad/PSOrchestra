@@ -7,7 +7,7 @@ using Hangfire;
 using Hangfire.Server;
 using Microsoft.Extensions.Options;
 
-namespace PsJobs.Worker.Scripts;
+namespace PSOWorker.Scripts;
 
 /// <summary>Résout les scripts autorisés et les exécute avec PowerShell 5.1 ou 7.</summary>
 public partial class ScriptRunner(IOptions<ScriptOptions> options, IHostEnvironment env, ILogger<ScriptRunner> logger)

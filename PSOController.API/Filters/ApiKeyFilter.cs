@@ -1,7 +1,7 @@
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.Mvc.Filters;
 
-namespace PsJobs.Api.Filters;
+namespace PSOController.API.Filters;
 
 /// <summary>Refuse toute requête dont l'en-tête X-Api-Key ne correspond pas à la configuration.</summary>
 public class ApiKeyFilter(IConfiguration config) : IAuthorizationFilter
