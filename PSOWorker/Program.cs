@@ -2,8 +2,28 @@ using Hangfire;
 using Hangfire.Common;
 using Hangfire.States;
 using PSOWorker.Scripts;
+using Serilog;
 
 var builder = WebApplication.CreateBuilder(args);
+
+// Logs : un fichier par jour dans <dossier de l'application>\logs, 30 jours conservés.
+// Chemin basé sur ContentRootPath et non sur le dossier courant (sous IIS, c'est souvent inetsrv) :
+// chaque sous-application IIS (un Worker par pool) écrit donc dans son propre dossier.
+// shared: true car IIS peut faire tourner deux processus pendant un recyclage du pool.
+Log.Logger = new LoggerConfiguration()
+    .ReadFrom.Configuration(builder.Configuration)
+    .WriteTo.Console()
+    .WriteTo.File(Path.Combine(builder.Environment.ContentRootPath, "logs", "worker-.log"),
+        rollingInterval: RollingInterval.Day, retainedFileCountLimit: 30, shared: true,
+        outputTemplate: "{Timestamp:yyyy-MM-dd HH:mm:ss.fff} [{Level:u3}] {Message:lj}{NewLine}{Exception}")
+    .CreateLogger();
+builder.Services.AddSerilog();
+// Trace aussi les erreurs de démarrage, sinon invisibles sous IIS
+AppDomain.CurrentDomain.UnhandledException += (_, e) =>
+{
+    Log.Fatal(e.ExceptionObject as Exception, "Arrêt du Worker sur une erreur non gérée");
+    Log.CloseAndFlush();
+};
 
 builder.Services.AddHangfire(cfg => cfg
     .UseSimpleAssemblyNameTypeSerializer()
@@ -32,6 +52,9 @@ builder.Services.Configure<ScriptOptions>(builder.Configuration.GetSection("Scri
 builder.Services.AddTransient<ScriptRunner>();
 
 var app = builder.Build();
+
+// Une ligne par requête : méthode, chemin, code de retour, durée
+app.UseSerilogRequestLogging();
 
 // Tableau de bord Hangfire sur /hangfire.
 // Par défaut, accessible uniquement en local (depuis le serveur lui-même).
