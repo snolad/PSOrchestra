@@ -61,7 +61,9 @@ public class WorkerClient(HttpClient http, WorkerRegistry registry, ILogger<Work
         }
         catch (HttpRequestException ex)
         {
-            logger.LogWarning("Worker {Worker} ({Url}) injoignable : {Error}", target.Name, target.BaseUri, ex.Message);
+            // Le message de premier niveau est souvent générique ("An error occurred while sending the request") :
+            // la cause réelle (proxy, connexion coupée, TLS…) est dans les exceptions internes.
+            logger.LogWarning(ex, "Worker {Worker} ({Url}) injoignable : {Error}", target.Name, target.BaseUri, Describe(ex));
             return Problem(503, $"Worker '{target.Name}' injoignable.");
         }
     }
@@ -85,6 +87,19 @@ public class WorkerClient(HttpClient http, WorkerRegistry registry, ILogger<Work
     // Garde les accents lisibles ("envoyé" plutôt que "envoyé")
     private static readonly JsonSerializerOptions JsonOptions =
         new() { Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping };
+
+    /// <summary>Messages de l'exception et de ses causes internes, sur une ligne : "A → B → C".</summary>
+    private static string Describe(Exception ex)
+    {
+        var messages = new List<string>();
+        for (var e = ex; e is not null; e = e.InnerException)
+        {
+            var m = e.Message.Trim();
+            if (e is System.Net.Sockets.SocketException se) m += $" (SocketError {se.SocketErrorCode})";
+            if (m.Length > 0 && !messages.Contains(m)) messages.Add(m);
+        }
+        return string.Join(" → ", messages);
+    }
 
     private static ObjectResult Problem(int status, string title) =>
         new(new ProblemDetails { Title = title, Status = status }) { StatusCode = status };

@@ -35,6 +35,15 @@ public static class ClientCertificateLoader
                 $"Certificat {tp} ({configKey}) : pas de clé privée, ou clé privée non lisible par le compte " +
                 $"{Environment.UserDomainName}\\{Environment.UserName}.");
 
+        // HasPrivateKey ne dit pas si le compte courant a le droit de lire la clé. Sans ce droit,
+        // .NET ne présente aucun certificat pendant la négociation TLS, sans la moindre erreur :
+        // le serveur voit simplement « aucun certificat client ». On essaie donc de signer.
+        if (!CanSignWithPrivateKey(cert, out var keyError))
+            throw new InvalidOperationException(
+                $"Certificat {tp} ({configKey}) : clé privée inutilisable par le compte " +
+                $"{Environment.UserDomainName}\\{Environment.UserName} ({keyError}). Donner la lecture de la clé privée " +
+                "à ce compte : certlm.msc → certificat → Toutes les tâches → Gérer les clés privées.");
+
         // .NET ne présente pas un certificat dont l'EKU exclut l'authentification client :
         // le serveur répondrait 401/403 sans autre indice.
         var eku = cert.Extensions.OfType<X509EnhancedKeyUsageExtension>().FirstOrDefault();
@@ -47,6 +56,37 @@ public static class ClientCertificateLoader
                 $"Certificat {tp} ({configKey}) hors validité (du {cert.NotBefore} au {cert.NotAfter}).");
 
         return cert;
+    }
+
+    /// <summary>Ouvre la clé privée et signe un bloc de test : échoue si le compte n'a pas accès à la clé.</summary>
+    private static bool CanSignWithPrivateKey(X509Certificate2 cert, out string? error)
+    {
+        error = null;
+        byte[] data = [1, 2, 3];
+        try
+        {
+            using var rsa = cert.GetRSAPrivateKey();
+            if (rsa is not null)
+            {
+                rsa.SignData(data, HashAlgorithmName.SHA256, RSASignaturePadding.Pkcs1);
+                return true;
+            }
+
+            using var ecdsa = cert.GetECDsaPrivateKey();
+            if (ecdsa is not null)
+            {
+                ecdsa.SignData(data, HashAlgorithmName.SHA256);
+                return true;
+            }
+
+            error = "type de clé non pris en charge (RSA ou ECDSA attendu)";
+            return false;
+        }
+        catch (CryptographicException ex)
+        {
+            error = ex.Message.Trim();
+            return false;
+        }
     }
 
     private static X509Certificate2? Find(StoreLocation location, string thumbprint)
