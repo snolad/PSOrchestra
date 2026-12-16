@@ -115,6 +115,50 @@ Erreurs renvoyées au client quand un Worker distant pose problème : `502` si s
 
 Toute clé peut aussi être fournie en variable d'environnement, par exemple dans le `web.config` (`Scripts__DefaultVersion`, `ClientCertificate__Thumbprints__0`…).
 
+#### Secrets HashiCorp Vault (facultatif)
+
+Un Worker peut lire des secrets dans Vault (moteur KV) et les transmettre aux scripts en **variables d'environnement**. Sans `Vault:Url`, Vault est désactivé : le Worker démarre et exécute normalement les scripts qui n'ont pas besoin de secret.
+
+```json
+"Scripts": {
+  "Secrets": {
+    "Get-MailboxReport": [ "toto" ]
+  }
+},
+"Vault": {
+  "Url": "https://hvault.domaine.local",
+  "Namespace": "MON/NAMESPACE",
+  "Auth": { "Mount": "cert", "Role": "mon-role", "CertificateThumbprint": "AB12..." },
+  "Secrets": {
+    "toto": { "Mount": "secret", "Path": "profiles/toto" }
+  }
+}
+```
+
+| Clé | Défaut | Rôle |
+|---|---|---|
+| `Vault:Url` | vide | Adresse du Vault (un `/v1` final est toléré). Vide : Vault désactivé |
+| `Vault:Namespace` | vide | Namespace Vault Enterprise (en-tête `X-Vault-Namespace`) |
+| `Vault:ServerThumbprint` | vide | Empreinte épinglée du certificat serveur du Vault. Vide : le certificat doit être approuvé par le serveur du Worker |
+| `Vault:Auth:Mount` | `cert` | Méthode d'authentification par certificat (`/v1/auth/{Mount}/login`) |
+| `Vault:Auth:Role` | vide | Rôle cert (champ `name` du login) |
+| `Vault:Auth:CertificateThumbprint` | vide | Certificat client, cherché dans `LocalMachine\My` puis `CurrentUser\My` |
+| `Vault:CacheMinutes` | `5` | Durée de conservation en mémoire d'un secret lu (`0` : relu à chaque exécution) |
+| `Vault:TimeoutSeconds` | `30` | Délai maximal d'un appel au Vault |
+| `Vault:Secrets:<nom>` | | Nom logique → `Mount` (défaut `secret`), `Path`, `KvVersion` (défaut `2`) |
+| `Scripts:Secrets:<script>` | | Noms logiques des secrets injectés dans ce script (nom sans `.ps1`) |
+
+Chaque clé du secret devient une variable `PSO_SECRET_<NOM>_<CLE>` (en majuscules, caractères hors `A-Z0-9` remplacés par `_`). Avec l'exemple ci-dessus, si le secret `secret/data/profiles/toto` contient `username` et `password` :
+
+```powershell
+$cred = [pscredential]::new($env:PSO_SECRET_TOTO_USERNAME,
+        (ConvertTo-SecureString $env:PSO_SECRET_TOTO_PASSWORD -AsPlainText -Force))
+```
+
+- Seuls les scripts listés dans `Scripts:Secrets` reçoivent des secrets, et uniquement ceux déclarés pour eux.
+- Les secrets sont lus au moment de l'exécution : ils ne figurent jamais dans les arguments des jobs Hangfire. Leurs valeurs (4 caractères ou plus) sont remplacées par `***` dans la sortie conservée, et ne sont jamais journalisées.
+- Si un secret ne peut pas être lu (Vault absent ou injoignable, certificat inutilisable, secret inconnu), le job échoue **sans lancer le script**, avec un message explicite. Au démarrage, le Worker journalise l'état de Vault et les incohérences de configuration, sans jamais refuser de démarrer.
+
 ## Sécurité
 
 - **Authentification mTLS** : le client présente un certificat dont l'empreinte figure dans `ClientCertificate:Thumbprints`. Sans certificat : `401`. Empreinte inconnue ou certificat expiré : `403`.
@@ -160,6 +204,8 @@ Un Worker = une application IIS avec son propre pool, donc sa propre identité W
 3. Partie publique du certificat client de l'API dans `Cert:\LocalMachine\Root` du serveur Worker s'il est autosigné. Son empreinte va dans `ClientCertificate:Thumbprints` du Worker (web.config : `ClientCertificate__Thumbprints__0`).
 4. Pare-feu : n'autoriser le port 443 que depuis le serveur de l'API.
 5. Côté API : déclarer le Worker (`Url`, `ServerThumbprint`) et, une seule fois, le certificat client (`WorkerAuth:ClientCertificateThumbprint`) dans `LocalMachine\My`. Donner à l'identité du pool de l'API la lecture de la clé privée (`certlm.msc` → certificat → Toutes les tâches → Gérer les clés privées).
+
+Secrets Vault : importer le certificat client Vault dans `LocalMachine\My` (clé non exportable, usage « Authentification du client »), donner à l'identité du pool du Worker la lecture de sa clé privée, et limiter la policy du rôle cert à la lecture des chemins de ce Worker.
 
 Renouvellement sans coupure : ajouter la nouvelle empreinte dans `ClientCertificate:Thumbprints` des Workers, basculer `WorkerAuth:ClientCertificateThumbprint` sur l'API, puis retirer l'ancienne empreinte. L'API journalise un avertissement à son démarrage quand son certificat expire dans moins de 30 jours.
 

@@ -6,12 +6,20 @@ using System.Text.RegularExpressions;
 using Hangfire;
 using Hangfire.Server;
 using Microsoft.Extensions.Options;
+using PSOWorker.Vault;
 
 namespace PSOWorker.Scripts;
 
 /// <summary>Résout les scripts autorisés et les exécute avec PowerShell 5.1 ou 7.</summary>
-public partial class ScriptRunner(IOptions<ScriptOptions> options, IHostEnvironment env, ILogger<ScriptRunner> logger)
+public partial class ScriptRunner(IOptions<ScriptOptions> options, IHostEnvironment env, VaultClient vault,
+    ILogger<ScriptRunner> logger)
 {
+    /// <summary>Préfixe des variables d'environnement portant les secrets Vault.</summary>
+    public const string SecretEnvPrefix = "PSO_SECRET_";
+
+    /// <summary>Valeurs plus courtes non masquées dans la sortie (elles masqueraient du texte ordinaire).</summary>
+    private const int MinMaskedLength = 4;
+
     public static readonly string[] Versions = ["7", "5.1"];
 
     private readonly ScriptOptions _opt = options.Value;
@@ -45,6 +53,9 @@ public partial class ScriptRunner(IOptions<ScriptOptions> options, IHostEnvironm
         var path = Resolve(name)
             ?? throw new FileNotFoundException($"Script '{name}' introuvable dans {_opt.Path}.");
 
+        // Secrets lus ici, à l'exécution : ils ne figurent jamais dans les arguments du job Hangfire
+        var secrets = await LoadSecretsAsync(name);
+
         var psi = new ProcessStartInfo(version == "5.1" ? _opt.Pwsh51 : _opt.Pwsh7)
         {
             RedirectStandardOutput = true,
@@ -65,6 +76,8 @@ public partial class ScriptRunner(IOptions<ScriptOptions> options, IHostEnvironm
             psi.ArgumentList.Add("-" + key);
             psi.ArgumentList.Add(value);
         }
+        foreach (var (variable, value) in secrets)
+            psi.Environment[variable] = value;
 
         var output = new StringBuilder();
         var sync = new object();
@@ -98,6 +111,7 @@ public partial class ScriptRunner(IOptions<ScriptOptions> options, IHostEnvironm
 
         string text;
         lock (sync) text = output.ToString();
+        text = MaskSecrets(text, secrets.Values);
 
         context?.SetJobParameter("output", text);
         context?.SetJobParameter("exitCode", timedOut ? null : process.ExitCode);
@@ -106,6 +120,44 @@ public partial class ScriptRunner(IOptions<ScriptOptions> options, IHostEnvironm
             throw new TimeoutException($"Script '{name}' arrêté après {_opt.TimeoutMinutes} min.");
         if (process.ExitCode != 0)
             throw new ScriptFailedException(name, process.ExitCode);
+    }
+
+    /// <summary>
+    /// Variables d'environnement à injecter pour les secrets déclarés dans Scripts:Secrets.
+    /// Une erreur (Vault absent, inaccessible, secret inconnu) fait échouer le job sans lancer le script.
+    /// </summary>
+    private async Task<Dictionary<string, string>> LoadSecretsAsync(string script)
+    {
+        var variables = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        var names = _opt.SecretsFor(script);
+        if (names.Length == 0) return variables;
+
+        foreach (var secret in names)
+        {
+            foreach (var (key, value) in await vault.GetSecretAsync(secret))
+            {
+                var variable = SecretEnvPrefix + EnvSegment(secret) + "_" + EnvSegment(key);
+                if (!variables.TryAdd(variable, value))
+                    throw new InvalidOperationException(
+                        $"Script '{script}' : deux clés de secrets donnent la même variable {variable}.");
+            }
+        }
+
+        // Noms des variables seulement, jamais les valeurs
+        logger.LogInformation("Secrets injectés pour {Script} : {Variables}", script, string.Join(", ", variables.Keys));
+        return variables;
+    }
+
+    /// <summary>MAJUSCULES, tout caractère hors [A-Z0-9] remplacé par '_'.</summary>
+    private static string EnvSegment(string s) =>
+        new(s.ToUpperInvariant().Select(c => c is >= 'A' and <= 'Z' or >= '0' and <= '9' ? c : '_').ToArray());
+
+    /// <summary>Remplace les valeurs de secrets par *** dans la sortie conservée par Hangfire.</summary>
+    private static string MaskSecrets(string text, IEnumerable<string> values)
+    {
+        foreach (var v in values.Where(v => v.Length >= MinMaskedLength).Distinct().OrderByDescending(v => v.Length))
+            text = text.Replace(v, "***", StringComparison.Ordinal);
+        return text;
     }
 
     private static readonly Encoding OemEncoding = CreateOemEncoding();

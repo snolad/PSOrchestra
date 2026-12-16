@@ -2,9 +2,11 @@ using Hangfire;
 using Hangfire.Common;
 using Hangfire.States;
 using Microsoft.AspNetCore.Server.Kestrel.Https;
+using Microsoft.Extensions.Options;
 using PSOrchestra.Common.Security;
 using PSOWorker.Scripts;
 using PSOWorker.Security;
+using PSOWorker.Vault;
 using Serilog;
 
 var builder = WebApplication.CreateBuilder(args);
@@ -54,6 +56,13 @@ builder.Services.AddHangfireServer(o =>
 builder.Services.Configure<ScriptOptions>(builder.Configuration.GetSection("Scripts"));
 builder.Services.AddTransient<ScriptRunner>();
 
+// Secrets HashiCorp Vault (facultatif) : sans Vault:Url, rien n'est appelé et le Worker fonctionne normalement.
+// Le certificat client n'est chargé qu'au premier appel : une erreur fait échouer les jobs concernés, pas le Worker.
+builder.Services.Configure<VaultOptions>(builder.Configuration.GetSection(VaultOptions.Section));
+builder.Services.AddSingleton<VaultClient>();
+builder.Services.AddHttpClient(VaultClient.HttpClientName)
+    .ConfigurePrimaryHttpMessageHandler(sp => VaultClient.CreateHandler(sp.GetRequiredService<IOptions<VaultOptions>>().Value));
+
 // Authentification de l'API par certificat client (voir ApiAuthenticationMiddleware).
 // En Kestrel direct : le certificat est demandé dès la connexion TLS, la chaîne n'est pas validée
 // (c'est la liste d'empreintes qui fait foi). Sous IIS : netsh ... clientcertnegotiation=enable.
@@ -74,6 +83,18 @@ if (apiValidator.IsEmpty)
     app.Logger.LogWarning("ClientCertificate:Thumbprints vide : seuls les appels locaux sont acceptés.");
 else
     app.Logger.LogInformation("Authentification de l'API par certificat client activée.");
+
+// État de Vault et cohérence de Scripts:Secrets : journalisé seulement, jamais bloquant
+var vault = app.Services.GetRequiredService<VaultClient>();
+vault.LogConfiguration();
+foreach (var (script, secrets) in app.Services.GetRequiredService<IOptions<ScriptOptions>>().Value.Secrets)
+{
+    if (!vault.IsConfigured)
+        app.Logger.LogWarning("Le script {Script} attend des secrets mais Vault n'est pas configuré : il échouera.", script);
+    else
+        foreach (var secret in secrets.Where(s => !vault.IsDeclared(s)))
+            app.Logger.LogWarning("Le script {Script} attend le secret {Secret}, absent de Vault:Secrets.", script, secret);
+}
 
 // Toutes les routes sauf le tableau de bord Hangfire, qui a sa propre restriction (local uniquement)
 app.UseWhen(ctx => !ctx.Request.Path.StartsWithSegments("/hangfire"),

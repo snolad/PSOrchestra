@@ -17,4 +17,14 @@ public class ScriptOptions
 
     /// <summary>Durée maximale d'un script ; au-delà, il est tué et le job passe en échec.</summary>
     public int TimeoutMinutes { get; set; } = 60;
+
+    /// <summary>
+    /// Secrets Vault injectés par script : nom du script (sans .ps1) → noms logiques de Vault:Secrets.
+    /// Chaque clé d'un secret devient une variable d'environnement PSO_SECRET_&lt;SECRET&gt;_&lt;CLE&gt;.
+    /// </summary>
+    public Dictionary<string, string[]> Secrets { get; set; } = [];
+
+    /// <summary>Secrets déclarés pour un script (nom insensible à la casse, comme les fichiers Windows).</summary>
+    public string[] SecretsFor(string script) =>
+        Secrets.FirstOrDefault(s => string.Equals(s.Key, script, StringComparison.OrdinalIgnoreCase)).Value ?? [];
 }
