@@ -1,3 +1,4 @@
+using System.Security.Authentication;
 using System.Text.Encodings.Web;
 using System.Text.Json;
 using System.Text.Json.Nodes;
@@ -7,7 +8,7 @@ using PSOController.API.Models;
 namespace PSOController.API.Services;
 
 /// <summary>Relaie les appels vers le bon Worker et renvoie sa réponse, avec des ids de job préfixés.</summary>
-public class WorkerClient(HttpClient http, WorkerRegistry registry)
+public class WorkerClient(HttpClient http, WorkerRegistry registry, ILogger<WorkerClient> logger)
 {
     public Task<IActionResult> StartScriptAsync(string worker, string name, int? wait, StartScriptRequest request)
     {
@@ -26,11 +27,22 @@ public class WorkerClient(HttpClient http, WorkerRegistry registry)
         return RelayAsync(target, () => http.GetAsync(new Uri(target.BaseUri, $"jobs/{Uri.EscapeDataString(localId)}")));
     }
 
-    private static async Task<IActionResult> RelayAsync(WorkerTarget target, Func<Task<HttpResponseMessage>> call)
+    private async Task<IActionResult> RelayAsync(WorkerTarget target, Func<Task<HttpResponseMessage>> call)
     {
         try
         {
             using var r = await call();
+
+            // 401/403 du Worker = c'est l'API qui est refusée, pas le client : ne pas les relayer tels quels,
+            // le client croirait que son propre certificat est en cause.
+            if (r.StatusCode is System.Net.HttpStatusCode.Unauthorized or System.Net.HttpStatusCode.Forbidden)
+            {
+                logger.LogError("Le Worker {Worker} ({Url}) a refusé l'API : {Status}. Vérifier le certificat client " +
+                    "de l'API (WorkerAuth) et la liste ClientCertificate:Thumbprints du Worker.",
+                    target.Name, target.BaseUri, (int)r.StatusCode);
+                return Problem(502, $"Le Worker '{target.Name}' a refusé l'authentification de l'API.");
+            }
+
             var content = await r.Content.ReadAsStringAsync();
             if (r.IsSuccessStatusCode) content = PrefixJobId(content, target.Name);
 
@@ -41,8 +53,15 @@ public class WorkerClient(HttpClient http, WorkerRegistry registry)
                 StatusCode = (int)r.StatusCode,
             };
         }
-        catch (HttpRequestException)
+        catch (HttpRequestException ex) when (ex.InnerException is AuthenticationException)
         {
+            // Le détail (empreinte reçue, erreur de chaîne) est journalisé par WorkerRegistry.ValidateServerCertificate
+            logger.LogError(ex, "Connexion TLS au Worker {Worker} ({Url}) impossible.", target.Name, target.BaseUri);
+            return Problem(502, $"Connexion sécurisée au Worker '{target.Name}' impossible (certificat).");
+        }
+        catch (HttpRequestException ex)
+        {
+            logger.LogWarning("Worker {Worker} ({Url}) injoignable : {Error}", target.Name, target.BaseUri, ex.Message);
             return Problem(503, $"Worker '{target.Name}' injoignable.");
         }
     }

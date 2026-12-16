@@ -12,14 +12,16 @@ Une présentation courte est disponible dans [docs/PSOrchestra.pptx](docs/PSOrch
 ## Architecture
 
 ```
-Client ──HTTPS + certificat──▶ PSOController.API ──HTTP──▶ PSOWorker (pool IIS « default »)    ──▶ pwsh / powershell
-                                                    └────▶ PSOWorker (pool IIS « messaging ») ──▶ pwsh / powershell
+Client ──HTTPS + certificat──▶ PSOController.API ──HTTP (local)───────▶ PSOWorker (pool IIS « default »)          ──▶ pwsh / powershell
+                                                    ├─HTTP (local)───────▶ PSOWorker (pool IIS « messaging »)        ──▶ pwsh / powershell
+                                                    └─HTTPS + certificat─▶ PSOWorker distant (autre domaine AD, gMSA) ──▶ pwsh / powershell
 ```
 
 | Projet | Rôle |
 |---|---|
 | `PSOController.API` | Point d'entrée unique. Vérifie le certificat client, route l'appel vers le bon Worker, préfixe les ids de job par le nom du Worker (`messaging-42`). |
-| `PSOWorker` | Met le script en file (Hangfire, stockage en mémoire), le lance avec PowerShell et conserve sortie et code retour. Une instance par identité Windows. |
+| `PSOWorker` | Met le script en file (Hangfire, stockage en mémoire), le lance avec PowerShell et conserve sortie et code retour. Une instance par identité Windows, sur le serveur de l'API ou sur un serveur d'un autre domaine. |
+| `PSOrchestra.Common` | Code partagé : vérification des certificats clients par empreinte. |
 
 .NET 9, hébergement IIS (module ASP.NET Core).
 
@@ -77,6 +79,27 @@ Invoke-RestMethod "https://psorchestra/scripts/hello?wait=30" -Method Post `
 - **`Workers`** : nom → URL de chaque Worker. Le Worker `default` est utilisé par `POST /scripts/{name}`.
 - **`ClientCertificate:Thumbprints`** : empreintes des certificats clients autorisés. Espaces, `:` et caractères invisibles copiés depuis `certmgr.msc` sont tolérés. **Liste vide = l'API refuse de démarrer.**
 
+#### Workers distants (mTLS API → Worker)
+
+```json
+{
+  "Workers": {
+    "default": "http://localhost:5080/",
+    "corp": { "Url": "https://wrk01.corp.local/", "ServerThumbprint": "A1B2C3..." },
+    "dmz":  { "Url": "https://wrk01.dmz.local/" }
+  },
+  "WorkerAuth": {
+    "ClientCertificateThumbprint": "D4E5F6..."
+  }
+}
+```
+
+- **`Url`** : adresse HTTPS du Worker distant. Un Worker peut toujours être déclaré par une simple chaîne.
+- **`ServerThumbprint`** (facultatif) : empreinte attendue du certificat serveur du Worker (épinglage). Seul ce certificat est accepté, sans vérifier la chaîne : adapté à un certificat autosigné ou émis par l'AC d'un autre domaine. Sans cette clé, le certificat du Worker doit être approuvé par le serveur de l'API (chaîne, nom d'hôte, dates). Les Workers d'un même `hôte:port` partagent la même empreinte.
+- **`WorkerAuth:ClientCertificateThumbprint`** : certificat que l'API présente aux Workers, cherché dans `LocalMachine\My` puis `CurrentUser\My`. Il doit avoir une clé privée lisible par l'identité du pool de l'API et l'usage « Authentification du client ». Sinon, l'API refuse de démarrer. Vide : aucun certificat présenté (Workers locaux en HTTP).
+
+Erreurs renvoyées au client quand un Worker distant pose problème : `502` si son certificat serveur est refusé ou s'il refuse le certificat de l'API (détails dans le log de l'API), `503` s'il est injoignable.
+
 ### Worker (`PSOWorker/appsettings.json`)
 
 | Clé | Défaut | Rôle |
@@ -88,6 +111,7 @@ Invoke-RestMethod "https://psorchestra/scripts/hello?wait=30" -Method Post `
 | `Workers:Reserved` | `3` | Exécutions réservées aux appels `?wait` |
 | `Workers:General` | `6` | Exécutions générales (`?wait` en priorité, puis le reste) |
 | `Workers:MaxWaitSeconds` | `60` | Valeur max de `wait` |
+| `ClientCertificate:Thumbprints` | vide | Empreinte(s) du certificat client de l'API. Vide : seuls les appels depuis la machine elle-même sont acceptés (Worker local). Renseigné : certificat obligatoire, y compris en local (`401` sans certificat, `403` si inconnu ou expiré). `/hangfire` n'est pas concerné. |
 
 Toute clé peut aussi être fournie en variable d'environnement, par exemple dans le `web.config` (`Scripts__DefaultVersion`, `ClientCertificate__Thumbprints__0`…).
 
@@ -97,7 +121,8 @@ Toute clé peut aussi être fournie en variable d'environnement, par exemple dan
 - **Moindre privilège** : chaque Worker s'exécute sous l'identité de son pool IIS.
 - **Entrées contrôlées** : seuls les scripts présents dans `Scripts:Path` sont exécutables ; noms de scripts et de paramètres filtrés ; les arguments sont passés sans interprétation par un shell.
 - **Exécution maîtrisée** : timeout par script, pas de relance automatique, nombre d'exécutions simultanées plafonné.
-- **Limite connue** : l'appel API → Worker est en HTTP sans authentification. Les Workers ne doivent être joignables qu'en local depuis l'API.
+- **API → Worker** : un Worker local (même serveur, HTTP, sans empreinte configurée) n'accepte que les appels de la machine elle-même. Un Worker distant exige le certificat client de l'API (mTLS), et l'API vérifie le certificat serveur du Worker (épinglage ou chaîne approuvée).
+- **Limite connue** : tout certificat client accepté par l'API peut lancer n'importe quel script sur n'importe quel Worker.
 
 ## Déploiement IIS
 
@@ -127,6 +152,16 @@ New-SelfSignedCertificate -Subject "CN=PSOrchestra Client" -CertStoreLocation Ce
 ### Workers
 
 Un Worker = une application IIS avec son propre pool, donc sa propre identité Windows. Le `web.config` du Worker (`inheritInChildApplications="false"`) permet de publier des Workers en sous-applications (ex. `/messaging/`) sans erreur 500.19.
+
+#### Worker distant (autre domaine AD)
+
+1. Pool IIS sous un compte du domaine cible (de préférence un gMSA).
+2. Binding HTTPS uniquement (pas de binding HTTP), avec la même commande `netsh ... clientcertnegotiation=enable verifyclientcertrevocation=disable` que pour l'API.
+3. Partie publique du certificat client de l'API dans `Cert:\LocalMachine\Root` du serveur Worker s'il est autosigné. Son empreinte va dans `ClientCertificate:Thumbprints` du Worker (web.config : `ClientCertificate__Thumbprints__0`).
+4. Pare-feu : n'autoriser le port 443 que depuis le serveur de l'API.
+5. Côté API : déclarer le Worker (`Url`, `ServerThumbprint`) et, une seule fois, le certificat client (`WorkerAuth:ClientCertificateThumbprint`) dans `LocalMachine\My`. Donner à l'identité du pool de l'API la lecture de la clé privée (`certlm.msc` → certificat → Toutes les tâches → Gérer les clés privées).
+
+Renouvellement sans coupure : ajouter la nouvelle empreinte dans `ClientCertificate:Thumbprints` des Workers, basculer `WorkerAuth:ClientCertificateThumbprint` sur l'API, puis retirer l'ancienne empreinte. L'API journalise un avertissement à son démarrage quand son certificat expire dans moins de 30 jours.
 
 ### Logs
 

@@ -2,6 +2,7 @@ using Microsoft.AspNetCore.Server.Kestrel.Https;
 using Microsoft.OpenApi.Models;
 using PSOController.API.Filters;
 using PSOController.API.Services;
+using PSOrchestra.Common.Security;
 using Serilog;
 
 var builder = WebApplication.CreateBuilder(args);
@@ -33,10 +34,27 @@ builder.WebHost.ConfigureKestrel(k => k.ConfigureHttpsDefaults(https =>
     https.AllowAnyClientCertificate();
 }));
 
+builder.Services.AddSingleton(ClientCertificateValidator.FromConfiguration(builder.Configuration));
 builder.Services.AddControllers(o => o.Filters.Add<ClientCertificateFilter>());
 
 builder.Services.AddSingleton<WorkerRegistry>();
-builder.Services.AddHttpClient<WorkerClient>();
+builder.Services.AddSingleton<WorkerClientCertificate>();
+
+// Appels API → Workers : certificat client de l'API (mTLS) et validation du certificat serveur
+// de chaque Worker (empreinte épinglée, ou validation Windows standard).
+builder.Services.AddHttpClient<WorkerClient>()
+    .ConfigurePrimaryHttpMessageHandler(sp =>
+    {
+        var registry = sp.GetRequiredService<WorkerRegistry>();
+        var handler = new HttpClientHandler
+        {
+            ClientCertificateOptions = ClientCertificateOption.Manual,
+            ServerCertificateCustomValidationCallback = registry.ValidateServerCertificate,
+        };
+        if (sp.GetRequiredService<WorkerClientCertificate>().Certificate is { } cert)
+            handler.ClientCertificates.Add(cert);
+        return handler;
+    });
 
 builder.Services.AddEndpointsApiExplorer();
 builder.Services.AddSwaggerGen(o =>
@@ -58,9 +76,10 @@ var app = builder.Build();
 // Une ligne par requête : méthode, chemin, code de retour, durée
 app.UseSerilogRequestLogging();
 
-// Valide les sections "Workers" et "ClientCertificate" dès le démarrage plutôt qu'à la première requête
+// Valide les sections "Workers", "WorkerAuth" et "ClientCertificate" dès le démarrage plutôt qu'à la première requête
 app.Services.GetRequiredService<WorkerRegistry>();
-ClientCertificateFilter.ValidateAtStartup(app.Configuration);
+app.Services.GetRequiredService<WorkerClientCertificate>();
+ClientCertificateFilter.ValidateAtStartup(app.Services.GetRequiredService<ClientCertificateValidator>());
 
 app.UseSwagger();
 app.UseSwaggerUI();

@@ -13,4 +13,8 @@
     <PackageReference Include="Swashbuckle.AspNetCore" Version="9.0.6" />
   </ItemGroup>
 
+  <ItemGroup>
+    <ProjectReference Include="..\PSOrchestra.Common\PSOrchestra.Common.csproj" />
+  </ItemGroup>
+
 </Project>

@@ -1,7 +1,10 @@
 using Hangfire;
 using Hangfire.Common;
 using Hangfire.States;
+using Microsoft.AspNetCore.Server.Kestrel.Https;
+using PSOrchestra.Common.Security;
 using PSOWorker.Scripts;
+using PSOWorker.Security;
 using Serilog;
 
 var builder = WebApplication.CreateBuilder(args);
@@ -51,10 +54,30 @@ builder.Services.AddHangfireServer(o =>
 builder.Services.Configure<ScriptOptions>(builder.Configuration.GetSection("Scripts"));
 builder.Services.AddTransient<ScriptRunner>();
 
+// Authentification de l'API par certificat client (voir ApiAuthenticationMiddleware).
+// En Kestrel direct : le certificat est demandé dès la connexion TLS, la chaîne n'est pas validée
+// (c'est la liste d'empreintes qui fait foi). Sous IIS : netsh ... clientcertnegotiation=enable.
+var apiValidator = ClientCertificateValidator.FromConfiguration(builder.Configuration);
+builder.Services.AddSingleton(apiValidator);
+builder.WebHost.ConfigureKestrel(k => k.ConfigureHttpsDefaults(https =>
+{
+    https.ClientCertificateMode = ClientCertificateMode.AllowCertificate;
+    https.AllowAnyClientCertificate();
+}));
+
 var app = builder.Build();
 
 // Une ligne par requête : méthode, chemin, code de retour, durée
 app.UseSerilogRequestLogging();
+
+if (apiValidator.IsEmpty)
+    app.Logger.LogWarning("ClientCertificate:Thumbprints vide : seuls les appels locaux sont acceptés.");
+else
+    app.Logger.LogInformation("Authentification de l'API par certificat client activée.");
+
+// Toutes les routes sauf le tableau de bord Hangfire, qui a sa propre restriction (local uniquement)
+app.UseWhen(ctx => !ctx.Request.Path.StartsWithSegments("/hangfire"),
+    b => b.UseMiddleware<ApiAuthenticationMiddleware>());
 
 // Tableau de bord Hangfire sur /hangfire.
 // Par défaut, accessible uniquement en local (depuis le serveur lui-même).

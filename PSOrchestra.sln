@@ -7,6 +7,8 @@ Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "PSOController.API", "PSOCon
 EndProject
 Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "PSOWorker", "PSOWorker\PSOWorker.csproj", "{CF47806F-3127-4E13-A495-EF38046A653C}"
 EndProject
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "PSOrchestra.Common", "PSOrchestra.Common\PSOrchestra.Common.csproj", "{69644490-B2B7-4BAF-BAAB-4470F8A23627}"
+EndProject
 Global
 	GlobalSection(SolutionConfigurationPlatforms) = preSolution
 		Debug|Any CPU = Debug|Any CPU
@@ -41,6 +43,18 @@ Global
 		{CF47806F-3127-4E13-A495-EF38046A653C}.Release|x64.Build.0 = Release|Any CPU
 		{CF47806F-3127-4E13-A495-EF38046A653C}.Release|x86.ActiveCfg = Release|Any CPU
 		{CF47806F-3127-4E13-A495-EF38046A653C}.Release|x86.Build.0 = Release|Any CPU
+		{69644490-B2B7-4BAF-BAAB-4470F8A23627}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
+		{69644490-B2B7-4BAF-BAAB-4470F8A23627}.Debug|Any CPU.Build.0 = Debug|Any CPU
+		{69644490-B2B7-4BAF-BAAB-4470F8A23627}.Debug|x64.ActiveCfg = Debug|Any CPU
+		{69644490-B2B7-4BAF-BAAB-4470F8A23627}.Debug|x64.Build.0 = Debug|Any CPU
+		{69644490-B2B7-4BAF-BAAB-4470F8A23627}.Debug|x86.ActiveCfg = Debug|Any CPU
+		{69644490-B2B7-4BAF-BAAB-4470F8A23627}.Debug|x86.Build.0 = Debug|Any CPU
+		{69644490-B2B7-4BAF-BAAB-4470F8A23627}.Release|Any CPU.ActiveCfg = Release|Any CPU
+		{69644490-B2B7-4BAF-BAAB-4470F8A23627}.Release|Any CPU.Build.0 = Release|Any CPU
+		{69644490-B2B7-4BAF-BAAB-4470F8A23627}.Release|x64.ActiveCfg = Release|Any CPU
+		{69644490-B2B7-4BAF-BAAB-4470F8A23627}.Release|x64.Build.0 = Release|Any CPU
+		{69644490-B2B7-4BAF-BAAB-4470F8A23627}.Release|x86.ActiveCfg = Release|Any CPU
+		{69644490-B2B7-4BAF-BAAB-4470F8A23627}.Release|x86.Build.0 = Release|Any CPU
 	EndGlobalSection
 	GlobalSection(SolutionProperties) = preSolution
 		HideSolutionNode = FALSE
