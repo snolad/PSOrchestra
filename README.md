@@ -15,15 +15,115 @@ Une présentation courte est disponible dans [docs/PSOrchestra.pptx](docs/PSOrch
 Client ──HTTPS + certificat──▶ PSOController.API ──HTTP (local)───────▶ PSOWorker (pool IIS « default »)          ──▶ pwsh / powershell
                                                     ├─HTTP (local)───────▶ PSOWorker (pool IIS « messaging »)        ──▶ pwsh / powershell
                                                     └─HTTPS + certificat─▶ PSOWorker distant (autre domaine AD, gMSA) ──▶ pwsh / powershell
+                                                                                  │
+                                                                                  └─HTTPS + certificat─▶ HashiCorp Vault (secrets, facultatif)
 ```
 
 | Projet | Rôle |
 |---|---|
 | `PSOController.API` | Point d'entrée unique. Vérifie le certificat client, route l'appel vers le bon Worker, préfixe les ids de job par le nom du Worker (`messaging-42`). |
-| `PSOWorker` | Met le script en file (Hangfire, stockage en mémoire), le lance avec PowerShell et conserve sortie et code retour. Une instance par identité Windows, sur le serveur de l'API ou sur un serveur d'un autre domaine. |
-| `PSOrchestra.Common` | Code partagé : vérification des certificats clients par empreinte. |
+| `PSOWorker` | Met le script en file (Hangfire, stockage en mémoire), le lance avec PowerShell et conserve sortie et code retour. Une instance par identité Windows, sur le serveur de l'API ou sur un serveur d'un autre domaine. Peut injecter des secrets Vault dans les scripts. |
+| `PSOrchestra.Common` | Code partagé : vérification des certificats clients par empreinte, chargement et contrôle des certificats que l'application présente (clé privée lisible, usage « Authentification du client », validité). |
 
 .NET 9, hébergement IIS (module ASP.NET Core).
+
+## Authentification et secrets
+
+### Trois connexions, trois certificats
+
+Chaque saut est authentifié par un certificat client (TLS mutuel). Le client ne parle jamais directement aux Workers.
+
+```
+ Client ──(certificat A)──▶ API ──(certificat B)──▶ Worker ──(certificat C)──▶ Vault
+```
+
+| Connexion | Certificat présenté | Vérifié par |
+|---|---|---|
+| Client → API | **A** : certificat de l'appelant (poste, outil, ordonnanceur) | `ClientCertificate:Thumbprints` de l'**API** |
+| API → Worker distant | **B** : certificat de l'API, **le même pour tous les Workers** | `ClientCertificate:Thumbprints` du **Worker** |
+| Worker → Vault | **C** : certificat hvault du Worker | Rôle `cert` de Vault (`Vault:Auth:Role`) |
+
+En sens inverse, chaque client vérifie le certificat serveur : l'API celui du Worker (`ServerThumbprint` ou chaîne approuvée), le Worker celui de Vault (`Vault:ServerThumbprint` ou chaîne approuvée).
+
+### Quelle empreinte va où
+
+| Fichier | Clé | Empreinte de… | Rôle |
+|---|---|---|---|
+| API | `ClientCertificate:Thumbprints` | certificats des clients (A) | Autoriser les appelants |
+| API | `WorkerAuth:ClientCertificateThumbprint` | **certificat de l'API (B)** | Présenté à tous les Workers distants |
+| API | `Workers:<nom>:ServerThumbprint` | certificat HTTPS du Worker | Épingler l'identité du Worker (facultatif) |
+| Worker | `ClientCertificate:Thumbprints` | **certificat de l'API (B)** | N'accepter que l'API |
+| Worker | `Vault:Auth:CertificateThumbprint` | certificat hvault (C) | S'authentifier auprès de Vault |
+| Worker | `Vault:ServerThumbprint` | certificat HTTPS de Vault | Épinglage (facultatif) |
+
+- Les deux lignes **B** portent la même empreinte. Erreur classique : mettre dans la liste du Worker le certificat d'un client ou le certificat HTTPS d'IIS.
+- **Worker local** (même serveur que l'API, appelé en `http://localhost`) : laisser `ClientCertificate:Thumbprints` **vide** dans le Worker. Seuls les appels de la machine elle-même sont acceptés, sans certificat (impossible en HTTP). Dès que la liste contient une empreinte, le certificat est exigé, y compris en local.
+- Les certificats B et C doivent être dans `LocalMachine\My`, avec l'usage « Authentification du client » et une **clé privée lisible par le compte du pool IIS**. Sinon l'application refuse de démarrer et indique le compte à autoriser (le certificat C seul ne bloque pas le Worker : seuls les scripts qui attendent un secret échouent).
+
+### Appel API → Worker distant, pas à pas
+
+```mermaid
+sequenceDiagram
+    autonumber
+    participant C as Client
+    participant A as API (serveur A)
+    participant I as IIS du Worker (serveur B)
+    participant W as Worker
+    C->>A: POST /scripts/msgp/hello + certificat A
+    A->>A: A dans ClientCertificate:Thumbprints de l'API ? sinon 401 / 403
+    A->>I: Négociation TLS
+    I-->>A: Demande de certificat client (clientcertnegotiation=enable)
+    A->>I: Certificat B (clé privée lue par le pool de l'API)
+    A->>A: Certificat serveur du Worker = ServerThumbprint ou chaîne approuvée ? sinon 502
+    I->>W: Requête + certificat B
+    W->>W: B dans ClientCertificate:Thumbprints du Worker ? sinon 401 / 403
+    W-->>A: 200 (résultat) ou 202 (id du job)
+    A-->>C: Réponse, id préfixé (msgp-42)
+```
+
+Ce que voit le client quand le Worker pose problème : **`502`** si le Worker refuse l'API ou si son certificat serveur est refusé, **`503`** s'il est injoignable. La cause détaillée (proxy, connexion coupée, TLS…) est dans le log de l'API.
+
+### Secrets Vault injectés dans les scripts
+
+```mermaid
+sequenceDiagram
+    autonumber
+    participant W as Worker
+    participant V as Vault
+    participant S as Script .ps1
+    W->>W: Job « Get-MailboxReport » : Scripts:Secrets → [toto]
+    alt pas de token valide
+        W->>V: POST /v1/auth/cert/login {name: rôle} + certificat C + X-Vault-Namespace
+        V-->>W: client_token (réutilisé jusqu'à 80 % de sa durée)
+    end
+    alt secret absent du cache (5 min)
+        W->>V: GET /v1/secret/data/profiles/toto + X-Vault-Token
+        V-->>W: data.data = {username, password}
+    end
+    W->>S: Lancement avec PSO_SECRET_TOTO_USERNAME, PSO_SECRET_TOTO_PASSWORD
+    S-->>W: Sortie (valeurs des secrets remplacées par ***)
+```
+
+- Les secrets sont lus au moment de l'exécution : jamais dans les arguments des jobs Hangfire, jamais journalisés.
+- Seuls les scripts listés dans `Scripts:Secrets` reçoivent des secrets, et seulement ceux prévus pour eux.
+- Sans `Vault:Url`, rien n'est appelé : le Worker fonctionne normalement. Si un secret ne peut pas être lu, le job échoue **sans lancer le script**, avec un message explicite.
+
+Configuration détaillée : [Secrets HashiCorp Vault](#secrets-hashicorp-vault-facultatif).
+
+### Diagnostic
+
+| Symptôme | Où le voir | Cause et correction |
+|---|---|---|
+| `403.7` | IIS du Worker | Certificat client non demandé dès la connexion : binding avec `clientcertnegotiation=enable` (voir [Déploiement IIS](#certificat-client-mtls)) |
+| `403.16` | IIS du Worker | Émetteur du certificat B non approuvé : racine dans `LocalMachine\Root` du serveur Worker |
+| `401` / `403` | Log du Worker (`refusée : …`) | Empreinte reçue absente de `ClientCertificate:Thumbprints` du Worker, ou Worker local appelé depuis une autre machine |
+| `500.30` au démarrage | Log de l'API ou du Worker | Clé privée illisible par le compte du pool : `certlm.msc` → certificat → Toutes les tâches → Gérer les clés privées → **Lecture** pour `IIS AppPool\<pool>` (ou le gMSA) |
+| `502` | Réponse de l'API | Le Worker refuse l'API, ou le certificat serveur du Worker est refusé (détail dans le log de l'API) |
+| `503` | Réponse de l'API | Connexion impossible ou coupée : cause détaillée dans le log de l'API |
+| `401` sur `/hangfire` | Navigateur | Normal depuis une autre machine : le tableau de bord n'est accessible que depuis le serveur lui-même |
+| Job `Failed` « Vault, … HTTP 400 » | `GET /jobs/{id}` | Login refusé : rôle (`Vault:Auth:Role`) ou certificat C non reconnu par ce rôle |
+| Job `Failed` « Vault, … HTTP 403 » | `GET /jobs/{id}` | La policy du rôle n'autorise pas ce chemin |
+| Job `Failed` « Secret … introuvable » | `GET /jobs/{id}` | `Mount` ou `Path` incorrect dans `Vault:Secrets` |
 
 ## Utilisation
 
@@ -98,7 +198,7 @@ Invoke-RestMethod "https://psorchestra/scripts/hello?wait=30" -Method Post `
 - **`ServerThumbprint`** (facultatif) : empreinte attendue du certificat serveur du Worker (épinglage). Seul ce certificat est accepté, sans vérifier la chaîne : adapté à un certificat autosigné ou émis par l'AC d'un autre domaine. Sans cette clé, le certificat du Worker doit être approuvé par le serveur de l'API (chaîne, nom d'hôte, dates). Les Workers d'un même `hôte:port` partagent la même empreinte.
 - **`WorkerAuth:ClientCertificateThumbprint`** : certificat que l'API présente aux Workers, cherché dans `LocalMachine\My` puis `CurrentUser\My`. Il doit avoir une clé privée lisible par l'identité du pool de l'API et l'usage « Authentification du client ». Sinon, l'API refuse de démarrer. Vide : aucun certificat présenté (Workers locaux en HTTP).
 
-Erreurs renvoyées au client quand un Worker distant pose problème : `502` si son certificat serveur est refusé ou s'il refuse le certificat de l'API (détails dans le log de l'API), `503` s'il est injoignable.
+Erreurs renvoyées au client quand un Worker distant pose problème : `502` si son certificat serveur est refusé ou s'il refuse le certificat de l'API, `503` s'il est injoignable. Le log de l'API donne la cause détaillée (voir [Diagnostic](#diagnostic)).
 
 ### Worker (`PSOWorker/appsettings.json`)
 
@@ -161,7 +261,8 @@ $cred = [pscredential]::new($env:PSO_SECRET_TOTO_USERNAME,
 
 ## Sécurité
 
-- **Authentification mTLS** : le client présente un certificat dont l'empreinte figure dans `ClientCertificate:Thumbprints`. Sans certificat : `401`. Empreinte inconnue ou certificat expiré : `403`.
+- **Authentification mTLS à chaque saut** : client → API, API → Worker distant, Worker → Vault (voir [Authentification et secrets](#authentification-et-secrets)). Sans certificat : `401`. Empreinte inconnue ou certificat expiré : `403`.
+- **Secrets** : lus dans Vault au moment de l'exécution, transmis au seul processus du script, masqués dans la sortie, jamais journalisés ni stockés dans les jobs.
 - **Moindre privilège** : chaque Worker s'exécute sous l'identité de son pool IIS.
 - **Entrées contrôlées** : seuls les scripts présents dans `Scripts:Path` sont exécutables ; noms de scripts et de paramètres filtrés ; les arguments sont passés sans interprétation par un shell.
 - **Exécution maîtrisée** : timeout par script, pas de relance automatique, nombre d'exécutions simultanées plafonné.
@@ -200,12 +301,18 @@ Un Worker = une application IIS avec son propre pool, donc sa propre identité W
 #### Worker distant (autre domaine AD)
 
 1. Pool IIS sous un compte du domaine cible (de préférence un gMSA).
-2. Binding HTTPS uniquement (pas de binding HTTP), avec la même commande `netsh ... clientcertnegotiation=enable verifyclientcertrevocation=disable` que pour l'API.
-3. Partie publique du certificat client de l'API dans `Cert:\LocalMachine\Root` du serveur Worker s'il est autosigné. Son empreinte va dans `ClientCertificate:Thumbprints` du Worker (web.config : `ClientCertificate__Thumbprints__0`).
-4. Pare-feu : n'autoriser le port 443 que depuis le serveur de l'API.
-5. Côté API : déclarer le Worker (`Url`, `ServerThumbprint`) et, une seule fois, le certificat client (`WorkerAuth:ClientCertificateThumbprint`) dans `LocalMachine\My`. Donner à l'identité du pool de l'API la lecture de la clé privée (`certlm.msc` → certificat → Toutes les tâches → Gérer les clés privées).
+2. Binding HTTPS uniquement (pas de binding HTTP), sur le port choisi (443, 4431…), avec la commande `netsh ... clientcertnegotiation=enable verifyclientcertrevocation=disable` **sur ce port** (`hostnameport=<hôte>:4431` ou `ipport=0.0.0.0:4431`). Paramètres SSL du site : certificats clients « Exiger ».
+3. Partie publique du certificat client de l'API (B) dans `Cert:\LocalMachine\Root` du serveur Worker s'il est autosigné. Son empreinte va dans `ClientCertificate:Thumbprints` du Worker (web.config : `ClientCertificate__Thumbprints__0`).
+4. Pare-feu : n'autoriser ce port que depuis le serveur de l'API.
+5. Côté API : déclarer le Worker (`Url` avec le port, `ServerThumbprint`) et, une seule fois, le certificat client (`WorkerAuth:ClientCertificateThumbprint`) dans `LocalMachine\My`. Donner à l'identité du pool de l'API la **lecture de la clé privée** : `certlm.msc` → certificat → Toutes les tâches → Gérer les clés privées → Ajouter → Emplacements : **le serveur local** → `IIS AppPool\<pool de l'API>` (ou le gMSA) → Lecture. Sans ce droit, l'API refuse de démarrer (500.30) et le log nomme le compte.
 
-Secrets Vault : importer le certificat client Vault dans `LocalMachine\My` (clé non exportable, usage « Authentification du client »), donner à l'identité du pool du Worker la lecture de sa clé privée, et limiter la policy du rôle cert à la lecture des chemins de ce Worker.
+Vérification depuis le serveur de l'API, en administrateur (même client HTTP .NET que l'API) :
+
+```powershell
+Invoke-RestMethod https://<worker>:<port>/<chemin>/ -Certificate (Get-Item Cert:\LocalMachine\My\<empreinte B>)   # Hello World!
+```
+
+Secrets Vault : importer le certificat client Vault (C) dans `LocalMachine\My` du serveur Worker (clé non exportable, usage « Authentification du client »), donner à l'identité du pool du Worker la lecture de sa clé privée (même procédure), et limiter la policy du rôle cert à la lecture des chemins de ce Worker.
 
 Renouvellement sans coupure : ajouter la nouvelle empreinte dans `ClientCertificate:Thumbprints` des Workers, basculer `WorkerAuth:ClientCertificateThumbprint` sur l'API, puis retirer l'ancienne empreinte. L'API journalise un avertissement à son démarrage quand son certificat expire dans moins de 30 jours.
 
@@ -228,10 +335,12 @@ dotnet run --project PSOController.API --launch-profile https  # https://localho
 
 L'authentification par certificat s'applique aussi en local : utiliser le profil `https` et déclarer l'empreinte du certificat client dans `ClientCertificate:Thumbprints`. En HTTP, tous les appels reçoivent `401`.
 
-Le tableau de bord Hangfire de chaque Worker est sur `/hangfire` (accessible depuis le serveur lui-même uniquement).
+Le tableau de bord Hangfire de chaque Worker est sur `/hangfire`, accessible depuis le serveur lui-même uniquement (par exemple `https://localhost/psoworker/hangfire` sur le serveur du Worker) ; depuis une autre machine il répond `401`.
 
 ## Limites et pistes
 
 - Stockage Hangfire en mémoire : les jobs et leurs résultats sont perdus au recyclage du pool.
 - Paramètres de scripts en chaînes uniquement (voir [Utilisation](#utilisation)).
-- Pas d'authentification entre l'API et les Workers.
+- Pas d'autorisation fine : tout certificat client accepté par l'API peut lancer n'importe quel script sur n'importe quel Worker.
+- Un seul certificat client (B) pour tous les Workers distants.
+- Chaque exécution démarre un nouveau processus PowerShell : les modules lourds (Exchange…) sont rechargés à chaque fois.
