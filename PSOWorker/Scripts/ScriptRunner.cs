@@ -93,6 +93,8 @@ public partial class ScriptRunner(IOptions<ScriptOptions> options, IHostEnvironm
         process.OutputDataReceived += (_, e) => Append(e.Data, false);
         process.ErrorDataReceived += (_, e) => Append(e.Data, true);
         process.Start();
+        // Heures du processus données par Windows (hors attente en file) ; début visible dès l'exécution
+        context?.SetJobParameter("startedAt", new DateTimeOffset(process.StartTime));
         process.BeginOutputReadLine();
         process.BeginErrorReadLine();
 
@@ -113,6 +115,7 @@ public partial class ScriptRunner(IOptions<ScriptOptions> options, IHostEnvironm
         lock (sync) text = output.ToString();
         text = MaskSecrets(text, secrets.Values);
 
+        context?.SetJobParameter("finishedAt", new DateTimeOffset(process.ExitTime));
         context?.SetJobParameter("output", text);
         context?.SetJobParameter("exitCode", timedOut ? null : process.ExitCode);
 

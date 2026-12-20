@@ -131,7 +131,7 @@ Configuration détaillée : [Secrets HashiCorp Vault](#secrets-hashicorp-vault-f
 |---|---|---|
 | `POST` | `/scripts/{name}` | Lance un script sur le Worker `default` |
 | `POST` | `/scripts/{worker}/{name}` | Lance un script sur un Worker précis |
-| `GET` | `/jobs/{id}` | État, code retour et sortie d'un job |
+| `GET` | `/jobs/{id}` | État, horaires, code retour et sortie d'un job |
 
 `{name}` est le nom du script sans `.ps1`. Documentation interactive : `/swagger`.
 
@@ -151,6 +151,25 @@ Réponses :
 
 - **Sans `wait`** : `202` immédiat avec l'id du job, à suivre avec `GET /jobs/{id}`.
 - **Avec `?wait=N`** (60 s max) : le job passe en file prioritaire ; `200` avec le résultat s'il finit à temps, sinon `202` avec l'id.
+
+Résultat d'un job :
+
+```json
+{
+  "id": "default-2",
+  "state": "Succeeded",
+  "startedAt": "2026-12-20T14:03:21.1234567+01:00",
+  "finishedAt": "2026-12-20T14:03:22.3580246+01:00",
+  "durationMs": 1234,
+  "exitCode": 0,
+  "output": "Bonjour\r\n",
+  "error": null,
+  "worker": "default"
+}
+```
+
+- **`startedAt`** / **`finishedAt`** : début et fin du processus PowerShell (heure du serveur du Worker, avec son décalage UTC). L'attente en file n'est pas comptée. `null` tant que le script n'a pas démarré ou fini, ou s'il n'a pas pu être lancé.
+- **`durationMs`** : durée d'exécution en millisecondes, démarrage de PowerShell compris.
 
 Exemple :
 

@@ -171,11 +171,16 @@ static object? GetJobResult(JobStorage storage, string id)
 
     var last = d.History.FirstOrDefault(); // l'historique est trié du plus récent au plus ancien
     using var conn = storage.GetConnection();
+    var startedAt = SerializationHelper.Deserialize<DateTimeOffset?>(conn.GetJobParameter(id, "startedAt"));
+    var finishedAt = SerializationHelper.Deserialize<DateTimeOffset?>(conn.GetJobParameter(id, "finishedAt"));
 
     return new
     {
         id,
         state = last?.StateName,
+        startedAt,
+        finishedAt,
+        durationMs = (long?)(finishedAt - startedAt)?.TotalMilliseconds,
         exitCode = SerializationHelper.Deserialize<int?>(conn.GetJobParameter(id, "exitCode")),
         output = SerializationHelper.Deserialize<string?>(conn.GetJobParameter(id, "output")),
         error = last?.StateName == FailedState.StateName && last.Data.TryGetValue("ExceptionMessage", out var msg) ? msg : null,
