@@ -37,8 +37,12 @@ builder.WebHost.ConfigureKestrel(k => k.ConfigureHttpsDefaults(https =>
 builder.Services.AddSingleton(ClientCertificateValidator.FromConfiguration(builder.Configuration));
 builder.Services.AddControllers(o => o.Filters.Add<ClientCertificateFilter>());
 
+// Singleton : les compteurs doivent survivre d'une requête à l'autre
+builder.Services.AddSingleton<LaunchRateLimitFilter>();
+
 builder.Services.AddSingleton<WorkerRegistry>();
 builder.Services.AddSingleton<WorkerClientCertificate>();
+builder.Services.AddHttpContextAccessor();
 
 // Appels API → Workers : certificat client de l'API (mTLS) et validation du certificat serveur
 // de chaque Worker (empreinte épinglée, ou validation Windows standard).
