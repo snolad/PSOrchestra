@@ -1,3 +1,7 @@
+<p align="center">
+  <img src="docs/Logo%20PSOrchestra.png" alt="Logo PSOrchestra" width="600">
+</p>
+
 # PSOrchestra
 
 Exécuter des scripts PowerShell à la demande via une API REST sécurisée par certificat client (mTLS).
