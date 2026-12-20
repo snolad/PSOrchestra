@@ -16,4 +16,9 @@
     <ProjectReference Include="..\PSOrchestra.Common\PSOrchestra.Common.csproj" />
   </ItemGroup>
 
+  <ItemGroup>
+    <!-- La configuration du serveur est gérée sur place : ne jamais l'écraser -->
+    <Content Update="appsettings*.json" CopyToPublishDirectory="Never" />
+  </ItemGroup>
+
 </Project>
