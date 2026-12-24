@@ -8,7 +8,8 @@ using PSOController.API.Models;
 namespace PSOController.API.Services;
 
 /// <summary>Relaie les appels vers le bon Worker et renvoie sa réponse, avec des ids de job préfixés.</summary>
-public class WorkerClient(HttpClient http, WorkerRegistry registry, ILogger<WorkerClient> logger)
+public class WorkerClient(HttpClient http, WorkerRegistry registry, IHttpContextAccessor context,
+    ILogger<WorkerClient> logger)
 {
     public Task<IActionResult> StartScriptAsync(string worker, string name, int? wait, StartScriptRequest request)
     {
@@ -45,6 +46,10 @@ public class WorkerClient(HttpClient http, WorkerRegistry registry, ILogger<Work
 
             var content = await r.Content.ReadAsStringAsync();
             if (r.IsSuccessStatusCode) content = PrefixJobId(content, target.Name);
+
+            // File du Worker pleine (503) : le délai conseillé doit parvenir au client
+            if (r.Headers.RetryAfter is { } retryAfter && context.HttpContext is { } ctx)
+                ctx.Response.Headers.RetryAfter = retryAfter.ToString();
 
             return new ContentResult
             {

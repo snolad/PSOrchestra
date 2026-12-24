@@ -1,3 +1,7 @@
+<p align="center">
+  <img src="docs/Logo%20PSOrchestra.png" alt="Logo PSOrchestra" width="600">
+</p>
+
 # PSOrchestra
 
 Exécuter des scripts PowerShell à la demande via une API REST sécurisée par certificat client (mTLS).
@@ -6,6 +10,7 @@ Exécuter des scripts PowerShell à la demande via une API REST sécurisée par 
 - Chaque Worker tourne sous sa propre identité Windows (un pool IIS) : un script n'a que les droits de ce compte.
 - Appel synchrone ou asynchrone (mode hybride `?wait=N`).
 - PowerShell 7 et Windows PowerShell 5.1.
+- Protection contre la surcharge : quota de lancements par client, file d'attente limitée.
 
 Une présentation courte est disponible dans [docs/PSOrchestra.pptx](docs/PSOrchestra.pptx).
 
@@ -81,7 +86,7 @@ sequenceDiagram
     A-->>C: Réponse, id préfixé (msgp-42)
 ```
 
-Ce que voit le client quand le Worker pose problème : **`502`** si le Worker refuse l'API ou si son certificat serveur est refusé, **`503`** s'il est injoignable. La cause détaillée (proxy, connexion coupée, TLS…) est dans le log de l'API.
+Ce que voit le client quand le Worker pose problème : **`502`** si le Worker refuse l'API ou si son certificat serveur est refusé, **`503`** s'il est injoignable (ou si sa file est pleine, voir [Protection contre la surcharge](#protection-contre-la-surcharge)). La cause détaillée (proxy, connexion coupée, TLS…) est dans le log de l'API.
 
 ### Secrets Vault injectés dans les scripts
 
@@ -119,7 +124,9 @@ Configuration détaillée : [Secrets HashiCorp Vault](#secrets-hashicorp-vault-f
 | `401` / `403` | Log du Worker (`refusée : …`) | Empreinte reçue absente de `ClientCertificate:Thumbprints` du Worker, ou Worker local appelé depuis une autre machine |
 | `500.30` au démarrage | Log de l'API ou du Worker | Clé privée illisible par le compte du pool : `certlm.msc` → certificat → Toutes les tâches → Gérer les clés privées → **Lecture** pour `IIS AppPool\<pool>` (ou le gMSA) |
 | `502` | Réponse de l'API | Le Worker refuse l'API, ou le certificat serveur du Worker est refusé (détail dans le log de l'API) |
-| `503` | Réponse de l'API | Connexion impossible ou coupée : cause détaillée dans le log de l'API |
+| `503` sans `Retry-After` | Réponse de l'API | Connexion impossible ou coupée : cause détaillée dans le log de l'API |
+| `503` avec `Retry-After` | Réponse de l'API, log du Worker | File d'attente du Worker pleine : réessayer plus tard, ou augmenter `Workers:MaxQueued` |
+| `429` | Réponse et log de l'API | Quota de lancements du certificat dépassé : attendre `Retry-After`, ou augmenter `RateLimit:LaunchesPerMinute` |
 | `401` sur `/hangfire` | Navigateur | Normal depuis une autre machine : le tableau de bord n'est accessible que depuis le serveur lui-même |
 | Job `Failed` « Vault, … HTTP 400 » | `GET /jobs/{id}` | Login refusé : rôle (`Vault:Auth:Role`) ou certificat C non reconnu par ce rôle |
 | Job `Failed` « Vault, … HTTP 403 » | `GET /jobs/{id}` | La policy du rôle n'autorise pas ce chemin |
@@ -162,7 +169,8 @@ Résultat d'un job :
   "finishedAt": "2026-12-20T14:03:22.3580246+01:00",
   "durationMs": 1234,
   "exitCode": 0,
-  "output": "Bonjour\r\n",
+  "output": "{\"nom\":\"Dupont\"}\r\n",
+  "result": { "nom": "Dupont" },
   "error": null,
   "worker": "default"
 }
@@ -170,6 +178,8 @@ Résultat d'un job :
 
 - **`startedAt`** / **`finishedAt`** : début et fin du processus PowerShell (heure du serveur du Worker, avec son décalage UTC). L'attente en file n'est pas comptée. `null` tant que le script n'a pas démarré ou fini, ou s'il n'a pas pu être lancé.
 - **`durationMs`** : durée d'exécution en millisecondes, démarrage de PowerShell compris.
+- **`output`** : sortie brute du script, toujours du texte.
+- **`result`** : la même sortie décodée, si elle est entièrement un objet ou un tableau JSON valide. Toujours présent, `null` sinon (texte, nombre seul, JSON mélangé à des avertissements ou à des lignes `[ERR]`, plus de 60 niveaux d'imbrication). Dans le script, terminer par `... | ConvertTo-Json -Depth 10 -Compress` et n'écrire rien d'autre.
 
 Exemple :
 
@@ -178,6 +188,19 @@ Invoke-RestMethod "https://psorchestra/scripts/hello?wait=30" -Method Post `
   -CertificateThumbprint D5B3D05BF551D0E4E5F74E74BBF0171D01A8CE3F `
   -ContentType application/json -Body '{"Parameters":{"Nom":"Dupont"}}'
 ```
+
+### Protection contre la surcharge
+
+| Protection | Défaut | Réglage | Dépassement |
+|---|---|---|---|
+| Lancements par minute et par certificat client | 60 | API, `RateLimit:LaunchesPerMinute` | `429` |
+| Jobs en attente par Worker (deux files confondues, hors scripts en cours) | 100 | Worker, `Workers:MaxQueued` | `503` |
+| Scripts simultanés par Worker | 9 | Worker, `Workers:Reserved` + `Workers:General` | mise en file |
+
+- Les réponses `429` et `503` (file pleine) portent l'en-tête **`Retry-After`** : délai conseillé avant de réessayer, en secondes. Le script n'a pas été lancé, l'appel peut être renvoyé sans risque de double exécution.
+- Le quota porte sur une minute glissante et compte tous les `POST /scripts/…` du certificat, tous Workers confondus, y compris ceux qui échouent (script inconnu…). `GET /jobs/{id}` n'est pas limité.
+- Deux outils qui partagent un certificat partagent le même quota.
+- Les compteurs sont en mémoire : ils repartent à zéro au recyclage du pool de l'API.
 
 ## Configuration
 
@@ -197,6 +220,7 @@ Invoke-RestMethod "https://psorchestra/scripts/hello?wait=30" -Method Post `
 
 - **`Workers`** : nom → URL de chaque Worker. Le Worker `default` est utilisé par `POST /scripts/{name}`.
 - **`ClientCertificate:Thumbprints`** : empreintes des certificats clients autorisés. Espaces, `:` et caractères invisibles copiés depuis `certmgr.msc` sont tolérés. **Liste vide = l'API refuse de démarrer.**
+- **`RateLimit:LaunchesPerMinute`** : lancements autorisés par minute et par certificat client (`60` si la clé est absente, `0` pour désactiver).
 
 #### Workers distants (mTLS API → Worker)
 
@@ -230,6 +254,7 @@ Erreurs renvoyées au client quand un Worker distant pose problème : `502` si s
 | `Workers:Reserved` | `3` | Exécutions réservées aux appels `?wait` |
 | `Workers:General` | `6` | Exécutions générales (`?wait` en priorité, puis le reste) |
 | `Workers:MaxWaitSeconds` | `60` | Valeur max de `wait` |
+| `Workers:MaxQueued` | `100` | Jobs en attente au maximum ; au-delà, `503` avec `Retry-After` (`0` : pas de limite) |
 | `ClientCertificate:Thumbprints` | vide | Empreinte(s) du certificat client de l'API. Vide : seuls les appels depuis la machine elle-même sont acceptés (Worker local). Renseigné : certificat obligatoire, y compris en local (`401` sans certificat, `403` si inconnu ou expiré). `/hangfire` n'est pas concerné. |
 
 Toute clé peut aussi être fournie en variable d'environnement, par exemple dans le `web.config` (`Scripts__DefaultVersion`, `ClientCertificate__Thumbprints__0`…).
@@ -284,7 +309,7 @@ $cred = [pscredential]::new($env:PSO_SECRET_TOTO_USERNAME,
 - **Secrets** : lus dans Vault au moment de l'exécution, transmis au seul processus du script, masqués dans la sortie, jamais journalisés ni stockés dans les jobs.
 - **Moindre privilège** : chaque Worker s'exécute sous l'identité de son pool IIS.
 - **Entrées contrôlées** : seuls les scripts présents dans `Scripts:Path` sont exécutables ; noms de scripts et de paramètres filtrés ; les arguments sont passés sans interprétation par un shell.
-- **Exécution maîtrisée** : timeout par script, pas de relance automatique, nombre d'exécutions simultanées plafonné.
+- **Exécution maîtrisée** : timeout par script, pas de relance automatique ; lancements par client, file d'attente et exécutions simultanées plafonnés (voir [Protection contre la surcharge](#protection-contre-la-surcharge)).
 - **API → Worker** : un Worker local (même serveur, HTTP, sans empreinte configurée) n'accepte que les appels de la machine elle-même. Un Worker distant exige le certificat client de l'API (mTLS), et l'API vérifie le certificat serveur du Worker (épinglage ou chaîne approuvée).
 - **Limite connue** : tout certificat client accepté par l'API peut lancer n'importe quel script sur n'importe quel Worker.
 
@@ -359,6 +384,7 @@ Le tableau de bord Hangfire de chaque Worker est sur `/hangfire`, accessible dep
 ## Limites et pistes
 
 - Stockage Hangfire en mémoire : les jobs et leurs résultats sont perdus au recyclage du pool.
+- Taille de la sortie d'un script non limitée : elle est gardée entièrement en mémoire.
 - Paramètres de scripts en chaînes uniquement (voir [Utilisation](#utilisation)).
 - Pas d'autorisation fine : tout certificat client accepté par l'API peut lancer n'importe quel script sur n'importe quel Worker.
 - Un seul certificat client (B) pour tous les Workers distants.

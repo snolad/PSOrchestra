@@ -1,3 +1,4 @@
+using System.Text.Json;
 using Hangfire;
 using Hangfire.Common;
 using Hangfire.States;
@@ -110,6 +111,8 @@ app.MapGet("/", () => "Hello World!");
 //  - sans ?wait : file "default", réponse 202 immédiate avec l'id du job ;
 //  - avec ?wait=N : file "interactive", attend jusqu'à N secondes la fin du script ;
 //    200 avec le résultat s'il a fini à temps, sinon 202 (suivre avec GET /jobs/{id}).
+// File pleine (Workers:MaxQueued) : 503 avec Retry-After, le script n'est pas mis en file.
+var enqueueLock = new object();
 app.MapPost("/scripts/{name}", async (string name, int? wait, StartScriptRequest? request,
     ScriptRunner runner, IBackgroundJobClient jobs, JobStorage storage, IConfiguration config,
     HttpContext http) =>
@@ -130,7 +133,19 @@ app.MapPost("/scripts/{name}", async (string name, int? wait, StartScriptRequest
         return Results.Problem($"wait doit être compris entre 0 et {workers.MaxWaitSeconds} secondes.", statusCode: 400);
 
     var queue = wait > 0 ? WorkersOptions.InteractiveQueue : WorkersOptions.DefaultQueue;
-    var id = jobs.Enqueue<ScriptRunner>(queue, r => r.RunAsync(name, version, parameters, null));
+    string id;
+    // Verrou : sans lui, des appels simultanés liraient le même compte et dépasseraient la limite
+    lock (enqueueLock)
+    {
+        if (workers.MaxQueued > 0 && QueuedCount(storage) >= workers.MaxQueued)
+        {
+            app.Logger.LogWarning("Lancement de {Script} refusé : file pleine ({Max} jobs en attente).", name, workers.MaxQueued);
+            http.Response.Headers.RetryAfter = WorkersOptions.RetryAfterSeconds.ToString();
+            return Results.Problem($"File d'attente pleine ({workers.MaxQueued} jobs en attente) : réessayer plus tard.",
+                statusCode: 503);
+        }
+        id = jobs.Enqueue<ScriptRunner>(queue, r => r.RunAsync(name, version, parameters, null));
+    }
 
     if (wait > 0)
     {
@@ -161,6 +176,13 @@ app.MapGet("/jobs/{id}", (string id, JobStorage storage) =>
 
 app.Run();
 
+// Jobs en attente dans les deux files, sans les scripts en cours d'exécution
+static long QueuedCount(JobStorage storage)
+{
+    var monitor = storage.GetMonitoringApi();
+    return monitor.EnqueuedCount(WorkersOptions.InteractiveQueue) + monitor.EnqueuedCount(WorkersOptions.DefaultQueue);
+}
+
 static bool IsFinal(string? state) =>
     state == SucceededState.StateName || state == FailedState.StateName || state == DeletedState.StateName;
 
@@ -174,6 +196,8 @@ static object? GetJobResult(JobStorage storage, string id)
     var startedAt = SerializationHelper.Deserialize<DateTimeOffset?>(conn.GetJobParameter(id, "startedAt"));
     var finishedAt = SerializationHelper.Deserialize<DateTimeOffset?>(conn.GetJobParameter(id, "finishedAt"));
 
+    var output = SerializationHelper.Deserialize<string?>(conn.GetJobParameter(id, "output"));
+
     return new
     {
         id,
@@ -182,7 +206,26 @@ static object? GetJobResult(JobStorage storage, string id)
         finishedAt,
         durationMs = (long?)(finishedAt - startedAt)?.TotalMilliseconds,
         exitCode = SerializationHelper.Deserialize<int?>(conn.GetJobParameter(id, "exitCode")),
-        output = SerializationHelper.Deserialize<string?>(conn.GetJobParameter(id, "output")),
+        output,
+        result = ParseResult(output),
         error = last?.StateName == FailedState.StateName && last.Data.TryGetValue("ExceptionMessage", out var msg) ? msg : null,
     };
+}
+
+// Sortie décodée si elle est entièrement un objet ou un tableau JSON, sinon null.
+// MaxDepth sous la limite de 64 de System.Text.Json : "result" ajoute un niveau à la réponse, relue par l'API.
+static JsonElement? ParseResult(string? output)
+{
+    if (output?.TrimStart() is not { Length: > 0 } text || text[0] is not ('{' or '[')) return null;
+    try
+    {
+        using var doc = JsonDocument.Parse(text, new JsonDocumentOptions { MaxDepth = 60 });
+        // Écriture à blanc : un emoji tronqué ("\ud83d" seul) passe l'analyse mais ferait échouer la réponse
+        using (var writer = new Utf8JsonWriter(Stream.Null)) doc.RootElement.WriteTo(writer);
+        return doc.RootElement.Clone();
+    }
+    catch (Exception ex) when (ex is JsonException or InvalidOperationException)
+    {
+        return null;
+    }
 }

@@ -17,4 +17,13 @@ public class WorkersOptions
 
     /// <summary>Attente maximale autorisée pour ?wait= (secondes).</summary>
     public int MaxWaitSeconds { get; set; } = 60;
+
+    /// <summary>
+    /// Jobs en attente au maximum, toutes files confondues (hors scripts en cours). Au-delà, les nouveaux
+    /// lancements reçoivent 503 avec Retry-After. 0 : pas de limite.
+    /// </summary>
+    public int MaxQueued { get; set; } = 100;
+
+    /// <summary>Délai conseillé au client (Retry-After, en secondes) quand la file est pleine.</summary>
+    public const int RetryAfterSeconds = 30;
 }
