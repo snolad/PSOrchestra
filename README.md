@@ -291,6 +291,7 @@ Un Worker peut lire des secrets dans Vault (moteur KV) et les transmettre aux sc
 | `Vault:TimeoutSeconds` | `30` | Délai maximal d'un appel au Vault |
 | `Vault:Secrets:<nom>` | | Nom logique → `Mount` (défaut `secret`), `Path`, `KvVersion` (défaut `2`) |
 | `Scripts:Secrets:<script>` | | Noms logiques des secrets injectés dans ce script (nom sans `.ps1`) |
+| `Scripts:Secrets:*` | | Noms logiques des secrets injectés dans **tous** les scripts (en plus de ceux du script) |
 
 Chaque clé du secret devient une variable `PSO_SECRET_<NOM>_<CLE>` (en majuscules, caractères hors `A-Z0-9` remplacés par `_`). Avec l'exemple ci-dessus, si le secret `secret/data/profiles/toto` contient `username` et `password` :
 
@@ -299,7 +300,7 @@ $cred = [pscredential]::new($env:PSO_SECRET_TOTO_USERNAME,
         (ConvertTo-SecureString $env:PSO_SECRET_TOTO_PASSWORD -AsPlainText -Force))
 ```
 
-- Seuls les scripts listés dans `Scripts:Secrets` reçoivent des secrets, et uniquement ceux déclarés pour eux.
+- Seuls les scripts listés dans `Scripts:Secrets` reçoivent des secrets, et uniquement ceux déclarés pour eux. La clé `"*"` déclare des secrets communs à tous les scripts : `"Secrets": { "*": [ "commun" ] }`.
 - Les secrets sont lus au moment de l'exécution : ils ne figurent jamais dans les arguments des jobs Hangfire. Leurs valeurs (4 caractères ou plus) sont remplacées par `***` dans la sortie conservée, et ne sont jamais journalisées.
 - Si un secret ne peut pas être lu (Vault absent ou injoignable, certificat inutilisable, secret inconnu), le job échoue **sans lancer le script**, avec un message explicite. Au démarrage, le Worker journalise l'état de Vault et les incohérences de configuration, sans jamais refuser de démarrer.
 

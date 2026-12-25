@@ -18,13 +18,22 @@ public class ScriptOptions
     /// <summary>Durée maximale d'un script ; au-delà, il est tué et le job passe en échec.</summary>
     public int TimeoutMinutes { get; set; } = 60;
 
+    /// <summary>Clé de <see cref="Secrets"/> dont les secrets sont injectés dans tous les scripts.</summary>
+    public const string AllScripts = "*";
+
     /// <summary>
     /// Secrets Vault injectés par script : nom du script (sans .ps1) → noms logiques de Vault:Secrets.
+    /// La clé "*" vaut pour tous les scripts ; un script reçoit ces secrets communs plus les siens.
     /// Chaque clé d'un secret devient une variable d'environnement PSO_SECRET_&lt;SECRET&gt;_&lt;CLE&gt;.
     /// </summary>
     public Dictionary<string, string[]> Secrets { get; set; } = [];
 
-    /// <summary>Secrets déclarés pour un script (nom insensible à la casse, comme les fichiers Windows).</summary>
+    /// <summary>Secrets communs ("*") puis ceux du script (nom insensible à la casse, comme les fichiers Windows).</summary>
     public string[] SecretsFor(string script) =>
-        Secrets.FirstOrDefault(s => string.Equals(s.Key, script, StringComparison.OrdinalIgnoreCase)).Value ?? [];
+        Secrets
+            .Where(s => s.Key == AllScripts || string.Equals(s.Key, script, StringComparison.OrdinalIgnoreCase))
+            .OrderBy(s => s.Key == AllScripts ? 0 : 1)
+            .SelectMany(s => s.Value ?? [])
+            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .ToArray();
 }
