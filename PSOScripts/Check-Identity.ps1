@@ -26,7 +26,9 @@
 param([Parameter(Mandatory)][string]$EmployeeId)
 
 $ErrorActionPreference = 'Stop'
-[Console]::OutputEncoding = [Text.Encoding]::UTF8
+# Pas de console dans l'ISE ni dans certains processus hôtes : "The handle is invalid" → on ignore
+try { [Console]::OutputEncoding = [Text.Encoding]::UTF8 } catch { }
+$OutputEncoding = [Text.Encoding]::UTF8
 [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
 
 # ---------- Configuration ----------
