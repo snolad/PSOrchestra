@@ -19,8 +19,8 @@
   Un attribut absent de la réponse d'une API est signalé "NotReturned" (et non "Different") :
   on ne propose pas de mise à jour sur une valeur qu'on n'a pas pu lire.
 
-  Secret Opal : variables PSO_SECRET_OPAL_USERNAME / PSO_SECRET_OPAL_PASSWORD, injectées par le Worker
-  depuis Vault (Scripts:Secrets → "Check-Identity": ["Opal"]). Jamais de mot de passe en clair ici.
+  Secret Opal : variables PSO_SECRET_PROD_RESTHEART_RO_USERNAME / _PASSWORD, injectées par le Worker
+  depuis Vault (Scripts:Secrets → "*": ["prod"]). Jamais de mot de passe en clair ici.
 #>
 [CmdletBinding()]
 param([Parameter(Mandatory)][string]$EmployeeId)
@@ -179,10 +179,10 @@ try {
     $id = [uri]::EscapeDataString($EmployeeId)
 
     # --- Opal ---
-    $opalUser = $env:PSO_SECRET_OPAL_USERNAME
-    $opalPwd  = $env:PSO_SECRET_OPAL_PASSWORD
+    $opalUser = $env:PSO_SECRET_PROD_RESTHEART_RO_USERNAME
+    $opalPwd  = $env:PSO_SECRET_PROD_RESTHEART_RO_PASSWORD
     if (-not $opalUser -or -not $opalPwd) {
-        throw 'Secret Opal absent : PSO_SECRET_OPAL_USERNAME / PSO_SECRET_OPAL_PASSWORD (Scripts:Secrets du Worker).'
+        throw 'Secret Opal absent : PSO_SECRET_PROD_RESTHEART_RO_USERNAME / _PASSWORD (Scripts:Secrets du Worker).'
     }
     $basic   = [Convert]::ToBase64String([Text.Encoding]::ASCII.GetBytes("${opalUser}:${opalPwd}"))
     $filter  = [uri]::EscapeDataString((@{ userid = $EmployeeId } | ConvertTo-Json -Compress))

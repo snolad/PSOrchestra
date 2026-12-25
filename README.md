@@ -300,6 +300,22 @@ $cred = [pscredential]::new($env:PSO_SECRET_TOTO_USERNAME,
         (ConvertTo-SecureString $env:PSO_SECRET_TOTO_PASSWORD -AsPlainText -Force))
 ```
 
+Seul le préfixe `PSO_SECRET_` est imposé par le Worker. `<NOM>` est le nom logique choisi dans `Vault:Secrets`, `<CLE>` le nom de la clé dans Vault : les deux sont libres. Préférer des clés en minuscules séparées par `_`, sans préfixe redondant (`restheart_ro_username` plutôt que `pso_restheart_ro_username`).
+
+Exemple : un secret commun à tous les scripts, plus un secret réservé à l'un d'eux :
+
+```json
+"Scripts": { "Secrets": { "*": [ "prod" ], "id_check": [ "exchange" ] } },
+"Vault": {
+  "Secrets": {
+    "prod":     { "Path": "dotnet-profiles/psorchestra/prod" },
+    "exchange": { "Path": "dotnet-profiles/psorchestra/exchange" }
+  }
+}
+```
+
+Tous les scripts reçoivent `PSO_SECRET_PROD_*` (par exemple `$env:PSO_SECRET_PROD_RESTHEART_RO_USERNAME`) ; `id_check` reçoit en plus `PSO_SECRET_EXCHANGE_*`. Une nouvelle clé ajoutée dans Vault sous un chemin déjà déclaré arrive dans les scripts sans modifier `appsettings.json`, au plus tard après `Vault:CacheMinutes`.
+
 - Seuls les scripts listés dans `Scripts:Secrets` reçoivent des secrets, et uniquement ceux déclarés pour eux. La clé `"*"` déclare des secrets communs à tous les scripts : `"Secrets": { "*": [ "commun" ] }`.
 - Les secrets sont lus au moment de l'exécution : ils ne figurent jamais dans les arguments des jobs Hangfire. Leurs valeurs (4 caractères ou plus) sont remplacées par `***` dans la sortie conservée, et ne sont jamais journalisées.
 - Si un secret ne peut pas être lu (Vault absent ou injoignable, certificat inutilisable, secret inconnu), le job échoue **sans lancer le script**, avec un message explicite. Au démarrage, le Worker journalise l'état de Vault et les incohérences de configuration, sans jamais refuser de démarrer.
