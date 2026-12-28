@@ -1,12 +1,16 @@
-# New-SwaggerModule
+# Module_SwaggerGenerator
 
-`New-SwaggerModule.ps1` génère un module PowerShell à partir du Swagger d'une API : chaque route devient une fonction, avec ses paramètres et son aide.
+`Module_SwaggerGenerator.ps1` génère un module PowerShell à partir du Swagger d'une API : chaque route devient une fonction, avec ses paramètres et son aide.
 
 ```
-https://adtech.corp/swagger/index.html  ──▶  New-SwaggerModule.ps1  ──▶  module ADTech  ──▶  Get-ADTechUsers, Get-ADTechGroups…
+https://adtech.corp/swagger/index.html  ──▶  Module_SwaggerGenerator.ps1  ──▶  module ADTech  ──▶  Get-ADTechUsers, Get-ADTechGroups…
 ```
 
 Le générateur lit seulement le document Swagger. Il n'appelle aucune route de l'API.
+
+Deux authentifications sont prises en charge, séparément ou ensemble : le certificat client (mTLS) et [OAuth2](#api-protégée-par-oauth2) (bearer token).
+
+> `Module_SwaggerGenerator.ps1` remplace `New-SwaggerModule.ps1`, conservé dans ce dossier : mêmes paramètres, avec OAuth2 en plus.
 
 Les exemples utilisent l'API ADTech (`https://adtech.corp`). Les noms, DN et GUID sont fictifs.
 
@@ -14,6 +18,7 @@ Les exemples utilisent l'API ADTech (`https://adtech.corp`). Les noms, DN et GUI
 
 - Windows PowerShell 5.1 ou PowerShell 7.
 - Un accès réseau à l'API.
+- Si l'API utilise OAuth2 : l'URL du serveur de jetons, un identifiant client et son secret.
 - Si l'API exige un certificat client : ce certificat dans `Cert:\CurrentUser\My` ou `Cert:\LocalMachine\My`, avec sa clé privée et l'usage « Authentification du client ».
 
 ## Démarrage rapide
@@ -24,7 +29,7 @@ Depuis le dossier qui contient le script :
 # 1. Générer le module (le dossier de sortie doit exister)
 New-Item -ItemType Directory -Force C:\Temp\Modules | Out-Null
 
-.\New-SwaggerModule.ps1 -Uri https://adtech.corp/swagger/index.html `
+.\Module_SwaggerGenerator.ps1 -Uri https://adtech.corp/swagger/index.html `
   -ModuleName ADTech `
   -CertificateSubject psorchestra-client `
   -OutputPath C:\Temp\Modules
@@ -45,6 +50,58 @@ Si le script est bloqué par la stratégie d'exécution, l'autoriser pour la ses
 ```powershell
 Set-ExecutionPolicy -Scope Process Bypass
 ```
+
+## API protégée par OAuth2
+
+Donner les paramètres OAuth2 à la génération, puis le secret à la connexion. Exemple avec une API CRM fictive :
+
+```powershell
+.\Module_SwaggerGenerator.ps1 -Uri https://crm.corp/swagger/index.html -ModuleName CRM -OutputPath C:\Temp\Modules `
+  -OAuth2 `
+  -TokenUrl https://sso.corp/realms/prod/protocol/openid-connect/token `
+  -ClientId crm-batch `
+  -Scope crm.read, crm.write
+
+Import-Module C:\Temp\Modules\CRM -Force
+Connect-CRM -ClientSecret (Read-Host 'Secret' -AsSecureString)
+```
+
+`-TokenUrl` est facultatif si le document Swagger déclare l'URL du serveur de jetons. Les scopes, eux, ne sont jamais choisis automatiquement : le générateur affiche ceux du document.
+
+Le jeton est demandé dès `Connect-CRM`, puis renouvelé avant son expiration ou après une réponse `401`.
+
+> **Secrets :** ni le secret ni le jeton ne sont écrits dans le module. Il faut redonner le secret à chaque nouvelle session. En revanche, `-TokenParameters` est enregistré en clair : ne pas y mettre de secret.
+
+### Dans un script, sans saisie
+
+```powershell
+Connect-CRM -ClientSecret (ConvertTo-SecureString $env:CRM_SECRET -AsPlainText -Force)
+```
+
+### URL selon le serveur de jetons
+
+| Serveur | `-TokenUrl` | Souvent nécessaire |
+|---|---|---|
+| Keycloak | `https://<hôte>/realms/<realm>/protocol/openid-connect/token` | |
+| ADFS | `https://<hôte>/adfs/oauth2/token` | `-TokenParameters @{ resource = '<identifiant de l''API>' }` |
+| Entra ID | `https://login.microsoftonline.com/<tenant>/oauth2/v2.0/token` | `-Scope '<URI de l''API>/.default'` |
+
+### Autres cas
+
+```powershell
+# Utilisateur et mot de passe (octroi password)
+Connect-CRM -GrantType password -Credential (Get-Credential) -ClientSecret $secret
+
+# Certificat client à la place du secret, pour obtenir le jeton
+Connect-CRM -ClientAuthentication Certificate -CertificateSubject crm-client
+
+# Jeton déjà obtenu par ailleurs (non renouvelé)
+Connect-CRM -AccessToken (ConvertTo-SecureString $jeton -AsPlainText -Force)
+```
+
+La connexion interactive par navigateur (`authorization_code`, `device_code`) n'est pas prise en charge : obtenir le jeton autrement et utiliser `-AccessToken`.
+
+Si le document Swagger est lui-même protégé, ajouter `-ClientSecret` (avec `-TokenUrl` et `-ClientId`) ou `-AccessToken` à la commande de génération.
 
 ## Trouver la bonne fonction
 
@@ -129,7 +186,7 @@ Get-ADTechLastResponse | Format-List      # code, URL, en-têtes et contenu, y c
 Les noms sont déduits des routes. `-OperationNames` permet d'en imposer d'autres ; la clé est la méthode suivie de la route exacte :
 
 ```powershell
-.\New-SwaggerModule.ps1 -Uri https://adtech.corp/swagger/index.html `
+.\Module_SwaggerGenerator.ps1 -Uri https://adtech.corp/swagger/index.html `
   -ModuleName ADTech -CertificateSubject psorchestra-client -OutputPath C:\Temp\Modules -Force `
   -OperationNames @{
     'GET /api/v1.0/users/{samAccountName}'  = 'Get-ADTechUser'
@@ -155,6 +212,14 @@ Relancer la même commande avec `-Force`, puis `Import-Module … -Force`. Ne pa
 | `-CertificateSubject` | | Certificat client, par CN, sujet complet ou nom convivial |
 | `-CertificateThumbprint` | | Certificat client, par empreinte |
 | `-Certificate` | | Certificat client, sous forme d'objet avec clé privée |
+| `-OAuth2` | | L'API attend un bearer token. Implicite avec tout autre paramètre OAuth2 |
+| `-TokenUrl` | Lue dans le document | URL du serveur de jetons |
+| `-GrantType` | Lu dans le document, sinon `client_credentials` | `client_credentials` ou `password` |
+| `-ClientId` | | Identifiant client enregistré dans le module |
+| `-Scope` | | Scopes demandés |
+| `-ClientAuthentication` | `Basic` | `Basic` (secret en en-tête), `Body` (secret dans le corps) ou `Certificate` (sans secret) |
+| `-TokenParameters` | | Champs supplémentaires de la demande de jeton (`audience`, `resource`…) |
+| `-ClientSecret`, `-AccessToken` | | Pour télécharger un document protégé. Non enregistrés |
 | `-OperationNames` | | Noms de fonctions imposés |
 | `-ModuleVersion` | `1.0.0` | Version du module |
 | `-SkipCertificateCheck` | | Ne vérifie pas le certificat du serveur pendant la génération (labo uniquement) |
@@ -172,6 +237,8 @@ Get-ADTechConnection                                 # connexion en cours
 Disconnect-ADTech
 ```
 
+Les paramètres OAuth2 (`-TokenUrl`, `-ClientId`, `-Scope`…) peuvent aussi être changés à la connexion.
+
 Après une réponse `429` ou `503`, le module réessaie automatiquement, 2 fois par défaut. Utiliser `-MaxRetry 0` pour désactiver ces essais.
 
 ## Dépannage
@@ -183,6 +250,11 @@ Après une réponse `429` ou `503`, le module réessaie automatiquement, 2 fois 
 | `Aucun certificat … dans Cert:\CurrentUser\My` | Vérifier le nom ou l'empreinte : `Get-ChildItem Cert:\CurrentUser\My` |
 | `Certificat … sans clé privée` | Réimporter le certificat au format `.pfx` |
 | `Non connecté` ou `Certificat client requis` | Le module a été généré sans certificat : utiliser `Connect-ADTech -CertificateSubject …` |
-| `HTTP 401` ou `HTTP 403` | L'API refuse l'appel. Le message indique le certificat présenté : vérifier qu'il est autorisé |
+| `HTTP 401` ou `HTTP 403` | L'API refuse l'appel. Le message indique le certificat et le client OAuth2 utilisés : vérifier qu'ils sont autorisés, ainsi que le scope et l'audience |
+| `Secret du client … requis` | Ajouter `-ClientSecret` à `Connect-…` |
+| `Jeton OAuth2 refusé … invalid_client` | Vérifier l'identifiant et le secret. S'ils sont bons, essayer `-ClientAuthentication Body` |
+| `Jeton OAuth2 refusé … invalid_scope` | Corriger `-Scope` |
+| `Serveur de jetons injoignable` | Vérifier `-TokenUrl`, le réseau et le certificat du serveur |
+| `Le document déclare une authentification OAuth2` | Avertissement : relancer la génération avec `-OAuth2` si l'API l'exige |
 | `Aucun document OpenAPI trouvé` | Relancer avec `-Verbose`, ou donner directement l'URL du JSON : `https://adtech.corp/swagger/v1.0/swagger.json` |
 | Erreur de certificat du serveur (SSL/TLS) | Installer l'autorité de certification de l'API sur le poste |
