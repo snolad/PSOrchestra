@@ -1,16 +1,16 @@
-# Module_SwaggerGenerator
+# Module_Generator
 
-`Module_SwaggerGenerator.ps1` génère un module PowerShell à partir du Swagger d'une API : chaque route devient une fonction, avec ses paramètres et son aide.
+`Module_Generator.ps1` génère un module PowerShell à partir du Swagger d'une API : chaque route devient une fonction, avec ses paramètres et son aide.
 
 ```
-https://adtech.corp/swagger/index.html  ──▶  Module_SwaggerGenerator.ps1  ──▶  module ADTech  ──▶  Get-ADTechUsers, Get-ADTechGroups…
+https://adtech.corp/swagger/index.html  ──▶  Module_Generator.ps1  ──▶  module ADTech  ──▶  Get-ADTechUsers, Get-ADTechGroups…
 ```
 
 Le générateur lit seulement le document Swagger. Il n'appelle aucune route de l'API.
 
 Deux authentifications sont prises en charge, séparément ou ensemble : le certificat client (mTLS) et [OAuth2](#api-protégée-par-oauth2) (bearer token).
 
-> `Module_SwaggerGenerator.ps1` remplace `New-SwaggerModule.ps1`, conservé dans ce dossier : mêmes paramètres, avec OAuth2 en plus.
+> `Module_Generator.ps1` remplace `Module_Generator_v1.ps1`, conservé dans ce dossier : mêmes paramètres, avec OAuth2 en plus.
 
 Les exemples utilisent l'API ADTech (`https://adtech.corp`). Les noms, DN et GUID sont fictifs.
 
@@ -29,7 +29,7 @@ Depuis le dossier qui contient le script :
 # 1. Générer le module (le dossier de sortie doit exister)
 New-Item -ItemType Directory -Force C:\Temp\Modules | Out-Null
 
-.\Module_SwaggerGenerator.ps1 -Uri https://adtech.corp/swagger/index.html `
+.\Module_Generator.ps1 -Uri https://adtech.corp/swagger/index.html `
   -ModuleName ADTech `
   -CertificateSubject psorchestra-client `
   -OutputPath C:\Temp\Modules
@@ -56,7 +56,7 @@ Set-ExecutionPolicy -Scope Process Bypass
 Donner les paramètres OAuth2 à la génération, puis le secret à la connexion. Exemple avec une API CRM fictive :
 
 ```powershell
-.\Module_SwaggerGenerator.ps1 -Uri https://crm.corp/swagger/index.html -ModuleName CRM -OutputPath C:\Temp\Modules `
+.\Module_Generator.ps1 -Uri https://crm.corp/swagger/index.html -ModuleName CRM -OutputPath C:\Temp\Modules `
   -OAuth2 `
   -TokenUrl https://sso.corp/realms/prod/protocol/openid-connect/token `
   -ClientId crm-batch `
@@ -186,7 +186,7 @@ Get-ADTechLastResponse | Format-List      # code, URL, en-têtes et contenu, y c
 Les noms sont déduits des routes. `-OperationNames` permet d'en imposer d'autres ; la clé est la méthode suivie de la route exacte :
 
 ```powershell
-.\Module_SwaggerGenerator.ps1 -Uri https://adtech.corp/swagger/index.html `
+.\Module_Generator.ps1 -Uri https://adtech.corp/swagger/index.html `
   -ModuleName ADTech -CertificateSubject psorchestra-client -OutputPath C:\Temp\Modules -Force `
   -OperationNames @{
     'GET /api/v1.0/users/{samAccountName}'  = 'Get-ADTechUser'

@@ -112,7 +112,7 @@
     Remplace un module déjà généré dans le dossier de sortie.
 
 .EXAMPLE
-    .\Module_SwaggerGenerator.ps1 -Uri https://adtech.corp/swagger/index.html -ModuleName ADTech -CertificateSubject psorchestra-client
+    .\Module_Generator.ps1 -Uri https://adtech.corp/swagger/index.html -ModuleName ADTech -CertificateSubject psorchestra-client
 
     Import-Module .\ADTech -Force
     Connect-ADTech                  # URL et certificat par défaut, ceux de la génération
@@ -120,11 +120,11 @@
     Get-Help Get-ADTechUser -Full
 
 .EXAMPLE
-    .\Module_SwaggerGenerator.ps1 -Path .\swagger.json -ModuleName PSOrchestra -Prefix PSO `
+    .\Module_Generator.ps1 -Path .\swagger.json -ModuleName PSOrchestra -Prefix PSO `
         -OperationNames @{ 'GET /jobs/{id}' = 'Get-PSOJob'; 'POST /scripts/{workerName}/{name}' = 'Start-PSOScript' }
 
 .EXAMPLE
-    .\Module_SwaggerGenerator.ps1 -Uri https://crm.corp/swagger/index.html -ModuleName CRM -OAuth2 `
+    .\Module_Generator.ps1 -Uri https://crm.corp/swagger/index.html -ModuleName CRM -OAuth2 `
         -TokenUrl https://sso.corp/realms/prod/protocol/openid-connect/token -ClientId crm-batch -Scope crm.read, crm.write
 
     Import-Module .\CRM -Force
@@ -133,7 +133,7 @@
     Connect-CRM -ClientSecret (ConvertTo-SecureString $env:PSO_SECRET_PROD_CRM -AsPlainText -Force)
 
 .EXAMPLE
-    .\Module_SwaggerGenerator.ps1 -Path .\swagger.json -ModuleName CRM -OAuth2 -ClientAuthentication Certificate `
+    .\Module_Generator.ps1 -Path .\swagger.json -ModuleName CRM -OAuth2 -ClientAuthentication Certificate `
         -ClientId crm-batch -CertificateSubject crm-client
 
     API OAuth2 dont le jeton est obtenu avec un certificat client. Le même certificat est présenté à l'API.
@@ -1700,7 +1700,7 @@ $publicFunctions = @("Connect-$Prefix", "Disconnect-$Prefix", "Get-${Prefix}Conn
 
 $psm1 = New-Object System.Text.StringBuilder
 [void]$psm1.Append("# Module $ModuleName : client PowerShell (5.1 et 7) de l'API « $title » $apiVersion.$nl")
-[void]$psm1.Append("# Généré par Module_SwaggerGenerator.ps1 le $(Get-Date -Format 'yyyy-MM-dd HH:mm') depuis $source$nl")
+[void]$psm1.Append("# Généré par Module_Generator.ps1 le $(Get-Date -Format 'yyyy-MM-dd HH:mm') depuis $source$nl")
 [void]$psm1.Append("# Ne pas modifier à la main : regénérer le module quand l'API change.$nl$nl")
 [void]$psm1.Append($SwgHelpers.Trim() + $nl + $nl)
 [void]$psm1.Append($runtime.Trim() + $nl + $nl)
@@ -1717,7 +1717,7 @@ $psd1 = @"
     RootModule           = '$ModuleName.psm1'
     ModuleVersion        = '$ModuleVersion'
     GUID                 = '$([guid]::NewGuid())'
-    Author               = 'Module_SwaggerGenerator.ps1'
+    Author               = 'Module_Generator.ps1'
     Description          = $(ConvertTo-SwgLiteral $description)
     PowerShellVersion    = '5.1'
     CompatiblePSEditions = @('Desktop', 'Core')
