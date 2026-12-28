@@ -356,10 +356,15 @@ function Request-SwgToken {
     if ($OAuth.TokenParameters) { foreach ($k in $OAuth.TokenParameters.Keys) { $fields[[string]$k] = Format-SwgValue $OAuth.TokenParameters[$k] } }
 
     $h = @{ Accept = 'application/json' }
+    $basicEncoded = $null
     if ($OAuth.ClientSecret -and $OAuth.ClientAuthentication -eq 'Basic') {
-        # RFC 6749 §2.3.1 : identifiant et secret encodés comme dans un formulaire avant le base64
-        $pair = [System.Uri]::EscapeDataString($OAuth.ClientId) + ':' + [System.Uri]::EscapeDataString((ConvertFrom-SwgSecureString $OAuth.ClientSecret))
-        $h['Authorization'] = 'Basic ' + [System.Convert]::ToBase64String([System.Text.Encoding]::ASCII.GetBytes($pair))
+        # Identifiant et secret envoyés tels quels, comme Postman et curl. La RFC 6749 (§2.3.1) demande de les encoder comme
+        # dans un formulaire, mais beaucoup de serveurs ne décodent pas : la forme encodée n'est essayée qu'après un refus.
+        $secret = ConvertFrom-SwgSecureString $OAuth.ClientSecret
+        $toBasic = { param($Id, $Value) 'Basic ' + [System.Convert]::ToBase64String([System.Text.Encoding]::UTF8.GetBytes("${Id}:$Value")) }
+        $basicRaw = & $toBasic $OAuth.ClientId $secret
+        $basicEncoded = & $toBasic ([System.Uri]::EscapeDataString($OAuth.ClientId)) ([System.Uri]::EscapeDataString($secret))
+        $h['Authorization'] = $(if ($OAuth.BasicEncoded) { $basicEncoded } else { $basicRaw })
     }
     else {
         $fields['client_id'] = $OAuth.ClientId
@@ -375,13 +380,25 @@ function Request-SwgToken {
     if ($TimeoutSec -gt 0) { $p.TimeoutSec = $TimeoutSec }
 
     Write-Verbose "Demande de jeton OAuth2 ($($OAuth.GrantType), client $($OAuth.ClientId)) à $($OAuth.TokenUrl)"
-    try { $response = Invoke-SwgWebRequest -Params $p -SkipCertificateCheck:$SkipCertificateCheck }
-    catch {
-        $r = $null
-        try { $r = $_.Exception.Response } catch { }
-        if (-not $r) { throw "Serveur de jetons injoignable ($($OAuth.TokenUrl)) : $($_.Exception.Message)" }
-        throw "Jeton OAuth2 refusé par $($OAuth.TokenUrl) : HTTP $([int]$r.StatusCode) $(Get-SwgErrorDetail (Get-SwgErrorText $_ $r)) [client $($OAuth.ClientId), authentification $($OAuth.ClientAuthentication)]"
+    $response = $null
+    while (-not $response) {
+        try { $response = Invoke-SwgWebRequest -Params $p -SkipCertificateCheck:$SkipCertificateCheck }
+        catch {
+            $r = $null
+            try { $r = $_.Exception.Response } catch { }
+            if (-not $r) { throw "Serveur de jetons injoignable ($($OAuth.TokenUrl)) : $($_.Exception.Message)" }
+            $status = [int]$r.StatusCode
+            $text = Get-SwgErrorText $_ $r
+            if ($basicEncoded -and $h['Authorization'] -cne $basicEncoded -and ($status -eq 401 -or $text -match 'invalid_client')) {
+                Write-Verbose "HTTP $status : nouvel essai avec l'identifiant et le secret encodés (RFC 6749)."
+                $h['Authorization'] = $basicEncoded
+                continue
+            }
+            throw "Jeton OAuth2 refusé par $($OAuth.TokenUrl) : HTTP $status $(Get-SwgErrorDetail $text) [client $($OAuth.ClientId), authentification $($OAuth.ClientAuthentication)]"
+        }
     }
+    # Forme acceptée retenue pour les renouvellements
+    if ($basicEncoded) { $OAuth.BasicEncoded = $h['Authorization'] -ceq $basicEncoded }
 
     $json = $null
     try { $json = Get-SwgResponseText $response | ConvertFrom-Json } catch { }
@@ -393,7 +410,7 @@ function Request-SwgToken {
     if ([int]::TryParse([string]$json.expires_in, [ref]$seconds) -and $seconds -gt 0) {
         $now = Get-Date
         $expiresAt = $now.AddSeconds($seconds)
-        $renewAt = $now.AddSeconds($seconds - [math]::Min(60, $seconds * 0.1))
+        $renewAt = $now.AddSeconds($seconds - [math]::Min(60.0, $seconds * 0.1))
     }
     [pscustomobject]@{ AccessToken = [string]$json.access_token; ExpiresAt = $expiresAt; RenewAt = $renewAt }
 }

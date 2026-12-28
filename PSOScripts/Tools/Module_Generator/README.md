@@ -252,7 +252,7 @@ Après une réponse `429` ou `503`, le module réessaie automatiquement, 2 fois 
 | `Non connecté` ou `Certificat client requis` | Le module a été généré sans certificat : utiliser `Connect-ADTech -CertificateSubject …` |
 | `HTTP 401` ou `HTTP 403` | L'API refuse l'appel. Le message indique le certificat et le client OAuth2 utilisés : vérifier qu'ils sont autorisés, ainsi que le scope et l'audience |
 | `Secret du client … requis` | Ajouter `-ClientSecret` à `Connect-…` |
-| `Jeton OAuth2 refusé … invalid_client` | Vérifier l'identifiant et le secret. S'ils sont bons, essayer `-ClientAuthentication Body` |
+| `Jeton OAuth2 refusé … invalid_client` | Vérifier l'identifiant et le secret (dans un script, l'écrire entre apostrophes : entre guillemets, PowerShell remplace `$…`). S'ils sont bons, essayer `-ClientAuthentication Body` |
 | `Jeton OAuth2 refusé … invalid_scope` | Corriger `-Scope` |
 | `Serveur de jetons injoignable` | Vérifier `-TokenUrl`, le réseau et le certificat du serveur |
 | `Le document déclare une authentification OAuth2` | Avertissement : relancer la génération avec `-OAuth2` si l'API l'exige |
